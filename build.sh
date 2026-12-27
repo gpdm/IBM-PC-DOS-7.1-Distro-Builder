@@ -50,6 +50,25 @@ extract_sources () {
   mv "$pcdos2000" "$ibm_sgtk" "$EXTRACTED_DIR/"
 }
 
+# Function: prepare_base_payload
+# Assemble the PC DOS 2000 baseline and overlay the PC DOS 7.1 files.
+prepare_base_payload () {
+  local payload="$STAGE_DIR/payload"
+  local pcdos2000="$EXTRACTED_DIR/pcdos2000/DOSFILES"
+  local ibm_sgtk="$EXTRACTED_DIR/ibm_sgtk/sgdeploy/sgtk/DOS"
+
+  mkdir -p "$payload"
+
+  echo 'Prepare PC DOS 2000 baseline'
+  cp -R "$pcdos2000/." "$payload/" || die 'cannot copy PC DOS 2000 files'
+
+  echo 'Overlay PC DOS 7.1 files'
+  cp -Rf "$ibm_sgtk/." "$payload/" || die 'cannot overlay PC DOS 7.1 files'
+
+  rm -rf "$PAYLOAD_DIR"/*
+  mv "$payload"/* "$PAYLOAD_DIR/"
+}
+
 # -----------------------
 # Init
 # -----------------------
@@ -72,6 +91,7 @@ ARCHIVE_MANIFEST_FILE="$STAGE_DIR/archives.manifest.txt"
 load_sources
 fetch_sources
 extract_sources
+prepare_base_payload
 
 # Later stages:
 # load_files
@@ -82,3 +102,4 @@ extract_sources
 # publish_images
 
 echo "Extracted sources: $EXTRACTED_DIR"
+echo "Payload: $PAYLOAD_DIR"
