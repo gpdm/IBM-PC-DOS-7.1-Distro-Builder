@@ -204,8 +204,14 @@ prepare_scenario () {
 prepare_images () {
   local scenario name
   mkdir -p "$OUTPUT_DIR"
+
+  echo "Preparing floppy images..."
   prepare_floppy_images
+
+  echo "Preparing hard disk images..."
   prepare_hdd_images
+
+  echo "Preparing boot payload..."
   prepare_boot_payload
 
   for scenario in 0100_FLOPPY_FORMAT 0110_FLOPPY_SYS 0200_HD_FORMAT 0210_HD_SYS; do
