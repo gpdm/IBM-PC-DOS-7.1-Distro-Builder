@@ -167,7 +167,6 @@ prepare_hdd_images () {
 # Build one ordered payload directly from the patched DOS files and test tools.
 prepare_boot_payload () {
   local row file component member targets upx
-  local baseline="$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT"
 
   PAYLOAD_FILES=()
   SUPPORT_FILES=()
@@ -180,8 +179,10 @@ prepare_boot_payload () {
     elif [ "$file" = HARNESS/SHUTDOWN.COM ]; then
       # Already exported directly into the payload by prepare_hdd_images.
       [ -s "$BOOT_PAYLOAD/$file" ] || die "missing file: $file"
-    elif [[ "$file" = ASSERTRS/* || "$file" = HARNESS/FDISK.SCR ]]; then
-      cp "$baseline/$file" "$BOOT_PAYLOAD/$file"
+    elif [[ "$file" = ASSERTRS/* ]]; then
+      cp "$HARNESS_DIR/test/asserters/${file##*/}" "$BOOT_PAYLOAD/$file"
+    elif [ "$file" = HARNESS/FDISK.SCR ]; then
+      cp "$HARNESS_DIR/test/helpers/FDISK.SCR" "$BOOT_PAYLOAD/$file"
     else
       [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
       cp "$DOS_PAYLOAD_DIR/$file" "$BOOT_PAYLOAD/$file"
