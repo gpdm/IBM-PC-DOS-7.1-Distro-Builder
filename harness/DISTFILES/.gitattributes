@@ -1,0 +1,4 @@
+*.SYS text eol=crlf
+*.BAT text eol=crlf
+*.MK text eol=crlf
+*.conf text eol=lf
