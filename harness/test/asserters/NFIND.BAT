@@ -27,9 +27,8 @@ GOTO FAIL
 
 :PASS
 REM Targeting basic DOS compatability. We can't use EXIT /B with a proper exit code, because it is not supported.
-REM Instead, we use a dummy VER command to return a zero exit code to the caller
-REM Silly trick, but makes it work in old DOS versions
-VER > NUL
+REM FIND returns zero when the known label is found.
+FIND ":PASS" \ASSERTRS\NFIND.BAT > NUL
 GOTO END
 
 :FAIL
