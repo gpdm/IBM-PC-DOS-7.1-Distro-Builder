@@ -65,8 +65,50 @@ prepare_base_payload () {
   echo 'Overlay PC DOS 7.1 files'
   cp -Rf "$ibm_sgtk/." "$payload/" || die 'cannot overlay PC DOS 7.1 files'
 
+  apply_patches "$payload"
+
   rm -rf "$PAYLOAD_DIR"/*
   mv "$payload"/* "$PAYLOAD_DIR/"
+}
+
+# Function: apply_patches
+# Apply the hex patches to the matching payload files.
+# Parameters:
+# - $1: Payload directory
+apply_patches () {
+  local payload="$1" patches="$DISTFILES_DIR/patches"
+  local hex="$STAGE_DIR/patch.hex" patched="$STAGE_DIR/patched.bin"
+  local dirs dir target file patch_file
+
+  [ -d "$patches" ] || return 0
+  dirs="$(find "$patches" -type f -name '*.patch' -exec dirname {} \; | sort -u)" || die 'cannot list patches'
+  [ -n "$dirs" ] || return 0
+
+  while IFS= read -r dir; do
+    [ "$dir" != "$patches" ] || die "missing target directory: $dir"
+    target="${dir#"$patches/"}"
+
+    file="$(cd "$payload" && find . -type f -ipath "./$target")" || die "cannot find patch target: $target"
+    [ -n "$file" ] || die "missing patch target: $target"
+    [[ "$file" != *$'\n'* ]] || die "ambiguous patch target: $target"
+    file="${file#./}"
+
+    decompress_pklite "$payload" "$file"
+
+    xxd -g 1 -c 16 "$payload/$file" > "$hex" || die "cannot dump file: $file"
+
+    for patch_file in "$dir"/*.patch; do
+      [ -f "$patch_file" ] || continue
+      echo "Apply patch: $file (${patch_file##*/})"
+      patch -f -F 0 "$hex" "$patch_file" || die "cannot apply patch: $patch_file"
+    done
+
+    xxd -r "$hex" > "$patched" || die "cannot restore binary: $file"
+    [ -s "$patched" ] || die "empty patched file: $file"
+    mv -f "$patched" "$payload/$file" || die "cannot replace patched file: $file"
+  done <<< "$dirs"
+
+  rm -f "$hex"
 }
 
 # -----------------------
@@ -74,7 +116,7 @@ prepare_base_payload () {
 # -----------------------
 
 parse_args "$@"
-check_tools 7zz
+check_tools 7zz xxd patch
 check_metadata
 
 mkdir -p "$CACHE_DIR" "$EXTRACTED_DIR" "$PAYLOAD_DIR" "$IMAGE_DIR"

@@ -26,7 +26,7 @@
 # Library-managed variables:
 #   UPX, PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.1"
+BUILD_LIB_COMMON__VER="0.3.2"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -802,29 +802,40 @@ finish_image () {
   convert_image "$img" "$size"
 }
 
+# Function: decompress_pklite
+# Decompress a PKLITE compressed executable if necessary.
+# Parameters:
+# - $1: Payload directory
+# - $2: Payload filename
+decompress_pklite () {
+  local payload="$1" file="$2" unpack_dir
+  local unpacked
+
+  if deark -l "$payload/$file" 2>&1 |
+    grep -F 'compressed with PKLITE' >/dev/null; then
+
+    echo "Decompress PKLITE: $file"
+
+    unpack_dir="$(mktemp -d "$STAGE_DIR/pklite.XXXXXX")" || die "cannot create PKLITE output directory"
+    deark -m pklite -od "$unpack_dir" "$payload/$file" || die "cannot decompress PKLITE: $file"
+    unpacked=("$unpack_dir"/*)
+    [ "${#unpacked[@]}" -eq 1 ] && [ -f "${unpacked[0]}" ] && [ -s "${unpacked[0]}" ] || die "unexpected PKLITE output: $file"
+    mv -f "${unpacked[0]}" "$payload/$file" || die "cannot replace PKLITE file: $file"
+    rmdir "$unpack_dir"
+  fi
+}
+
 # Function: compress_payload
 # Compress the selected executables using 8086 compatible UPX compression.
 # Parameters:
 # - $1: Payload directory
 # - $2 onwards: Payload filenames
 compress_payload () {
-  local payload="$1" file unpack_dir
-  local unpacked
+  local payload="$1" file
   shift
 
   for file in "$@"; do
-    if deark -l "$payload/$file" 2>&1 |
-      grep -F 'compressed with PKLITE' >/dev/null; then
-
-      echo "Decompress PKLITE: $file"
-
-      unpack_dir="$(mktemp -d "$STAGE_DIR/pklite.XXXXXX")" || die "cannot create PKLITE output directory"
-      deark -m pklite -od "$unpack_dir" "$payload/$file" || die "cannot decompress PKLITE: $file"
-      unpacked=("$unpack_dir"/*)
-      [ "${#unpacked[@]}" -eq 1 ] && [ -f "${unpacked[0]}" ] && [ -s "${unpacked[0]}" ] || die "unexpected PKLITE output: $file"
-      mv -f "${unpacked[0]}" "$payload/$file" || die "cannot replace PKLITE file: $file"
-      rmdir "$unpack_dir"
-    fi
+    decompress_pklite "$payload" "$file"
 
     "$UPX" --8086 --best "$payload/$file" || die "cannot compress with UPX: $file"
     "$UPX" -t "$payload/$file" || die "UPX integrity test failed: $file"
