@@ -159,7 +159,7 @@ prepare_hdd_images () {
   [ -s "$BOOT_PAYLOAD/HARNESS/SHUTDOWN.COM" ] || die 'missing DOSBox-X SHUTDOWN.COM'
   verify_hdd_image "$IMAGE_DIR/t0201_HD_FORMAT_TARGET.img" 260,16,63 none
   verify_hdd_image "$IMAGE_DIR/t0211_HD_SYS_TARGET.img" 260,16,63 none
-  verify_hdd_image "$IMAGE_DIR/HD32FMT.IMG" 1023,32,63 none
+  verify_hdd_image "$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img" 1023,32,63 none
   verify_hdd_image "$IMAGE_DIR/FAT16.IMG" 260,16,63 16
   verify_hdd_image "$IMAGE_DIR/FAT32.IMG" 1023,32,63 32
   verify_hdd_image "$IMAGE_DIR/HARNESS.IMG" 260,16,63 16
@@ -223,12 +223,15 @@ prepare_images () {
   prepare_boot_payload
 
   for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
-                  t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS; do
+                  t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS \
+                  t03xx_HDD_FAT32/t0301_FORMAT32 t03xx_HDD_FAT32/t0311_SYS; do
     case "$scenario" in
       t01xx_FLOPPY/t0101_FORMAT) name=t0101_FLOPPY_FORMAT_BOOT.img ;;
       t01xx_FLOPPY/t0111_SYS)    name=t0111_FLOPPY_SYS_BOOT.img ;;
       t02xx_HDD_FAT16/t0201_FORMAT) name=t0201_HD_FORMAT_BOOT.img ;;
       t02xx_HDD_FAT16/t0211_SYS)    name=t0211_HD_SYS_BOOT.img ;;
+      t03xx_HDD_FAT32/t0301_FORMAT32) name=t0301_HD_FORMAT32_BOOT.img ;;
+      t03xx_HDD_FAT32/t0311_SYS) name=t0311_HD_SYS_BOOT.img ;;
     esac
 
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
@@ -389,6 +392,76 @@ run_hdd_test () {
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
+# Function: run_fat32_format
+# Partition a blank disk using FDISK32, reboot, format, and validate FAT32.
+run_fat32_format () {
+  local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0301_FORMAT32"
+  local boot="$IMAGE_DIR/t0301_HD_FORMAT32_BOOT.img"
+  local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
+  local type signature active
+
+  run_guest t0301 "$boot" "$scenario/t0301_dosbox.conf"
+  check_marker "$boot" PART.OK REBOOTED
+
+  type="$(od -An -tx1 -j 450 -N 1 "$disk" | tr -d '[:space:]')"
+  signature="$(od -An -tx1 -j 510 -N 2 "$disk" | tr -d '[:space:]')"
+  active="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
+  case "$type" in
+    0b|0c) ;;
+    *) die "FDISK32 did not create a FAT32 primary partition: $type" ;;
+  esac
+  [ "$signature" = 55aa ] || die 'FDISK32 did not create a valid MBR'
+  echo "FDISK32 partition type: $type, active flag: $active" | tee -a "$TEST_LOG"
+
+  printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
+  mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
+  run_guest t0301 "$boot" "$scenario/t0301_dosbox.conf"
+  check_guest_pass "$boot" t0301
+  verify_hdd_image "$disk" 1023,32,63 32
+  echo '[t0301] PASSED' | tee -a "$TEST_LOG"
+}
+
+# Function: run_fat32_sys
+# Test SYS against the already formatted FAT32 partition, with binary readback.
+run_fat32_sys () {
+  local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0311_SYS"
+  local boot="$IMAGE_DIR/t0311_HD_SYS_BOOT.img"
+  local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
+
+  run_guest t0311 "$boot" "$scenario/t0311_dosbox.conf"
+  check_guest_pass "$boot" t0311
+  verify_hdd_image "$disk" 1023,32,63 32
+  verify_system_files "$disk" hd
+  echo '[t0311] PASSED' | tee -a "$TEST_LOG"
+}
+
+# Function: run_hdd_boot
+# Boot the actual HDD transfer result without its donor; inject only test tools.
+run_hdd_boot () {
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
+  local disk="$IMAGE_DIR/$3" conf="$4"
+  local active a b c d offset volume
+
+  active="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
+  [ "$active" = 80 ] || die "primary partition is not active; cannot boot: ${disk##*/}"
+
+  # mtools accepts disk.img@@byte_offset; use the actual partition LBA.
+  read -r a b c d <<< "$(od -An -tu1 -j 454 -N 4 "$disk")"
+  offset=$(((a + (b << 8) + (c << 16) + (d << 24)) * 512))
+  [ "$offset" -gt 0 ] || die "invalid partition offset: ${disk##*/}"
+  volume="$disk@@$offset"
+  echo "Booting HDD: ${disk##*/}, partition offset: $offset" | tee -a "$TEST_LOG"
+
+  copy_payload "$BOOT_PAYLOAD" "$volume" "${SUPPORT_FILES[@]}" ||
+    die "boot-check tools do not fit: ${disk##*/}"
+  copy_payload "$scenario" "$volume" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
+    die "boot-check startup files do not fit: ${disk##*/}"
+
+  run_guest "$id" "$volume" "$scenario/$conf"
+  check_guest_pass "$volume" "$id"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
+}
+
 # Function: run_tests
 # Execute the test groups in the order defined by harness/test/TEST.MK.
 run_tests () {
@@ -416,6 +489,14 @@ run_tests () {
     t0201_HD_FORMAT_BOOT.img t0201_HD_FORMAT_TARGET.img
   run_hdd_test t0211 t02xx_HDD_FAT16/t0211_SYS \
     t0211_HD_SYS_BOOT.img t0211_HD_SYS_TARGET.img
+  run_hdd_boot t0221 t02xx_HDD_FAT16/t0221_BOOT_FORMAT \
+    t0201_HD_FORMAT_TARGET.img t0221_dosbox.conf
+  run_hdd_boot t0222 t02xx_HDD_FAT16/t0222_BOOT_SYS \
+    t0211_HD_SYS_TARGET.img t0222_dosbox.conf
+  run_fat32_format
+  run_fat32_sys
+  run_hdd_boot t0321 t03xx_HDD_FAT32/t0321_BOOT \
+    t0301_HD_FORMAT32_TARGET.img t0321_dosbox.conf
   echo 'Initial test scenarios passed.' | tee -a "$TEST_LOG"
 }
 
