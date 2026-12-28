@@ -15,7 +15,7 @@ t03xx: .SYMBOLIC
     @echo [t03xx] HDD_FAT32: FAT32 hard disk partitioning and system transfer  >> $(TESTLOG)
 
 t0321: .SYMBOLIC
-    @echo [t0321] Boot the FAT32 hard disk after SYS  >> $(TESTLOG)
+    @echo [t0321] Boot FAT32 HDD  >> $(TESTLOG)
     VER > $(ARTIFACTS)\T0321.LOG
     FIND "7.1" $(ARTIFACTS)\T0321.LOG > NUL
     @CALL SYSFILES.BAT C: >> $(ARTIFACTS)\T0321.LOG

@@ -15,7 +15,7 @@ t02xx: .SYMBOLIC
     @echo [t02xx] HDD_FAT16: FAT16 hard disk partitioning and system transfer  >> $(TESTLOG)
 
 t0221: .SYMBOLIC
-    @echo [t0221] Boot the FAT16 FORMAT /S result  >> $(TESTLOG)
+    @echo [t0221] Boot FAT16 FORMAT HDD  >> $(TESTLOG)
     VER > $(ARTIFACTS)\T0221.LOG
     FIND "7.1" $(ARTIFACTS)\T0221.LOG > NUL
     @CALL SYSFILES.BAT C: >> $(ARTIFACTS)\T0221.LOG

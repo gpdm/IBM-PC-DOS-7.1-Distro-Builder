@@ -15,7 +15,7 @@ t01xx: .SYMBOLIC
     @echo [t01xx] FLOPPY: Floppy system transfer and boot verification  >> $(TESTLOG)
 
 t0121: .SYMBOLIC
-    @echo [t0121] Verify system files and boot the FORMAT /S result  >> $(TESTLOG)
+    @echo [t0121] Boot FORMAT floppy  >> $(TESTLOG)
     VER > $(ARTIFACTS)\T0121.LOG
     FIND "7.1" $(ARTIFACTS)\T0121.LOG > NUL
     @CALL SYSFILES.BAT A: >> $(ARTIFACTS)\T0121.LOG

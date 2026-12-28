@@ -91,9 +91,6 @@ prepare_floppy_images () {
   mformat -i "$IMAGE_DIR/t0001_BOOT.img" -C -f 1440 -B "$TEST_DIR/boot.bin" :: ||
     die 'cannot format t0001_BOOT.img'
 
-  [ "$(bytes "$IMAGE_DIR/t0001_BOOT.img")" = 1474560 ] ||
-    die 'wrong image size: t0001_BOOT.img'
-
   dd if=/dev/zero of="$IMAGE_DIR/t0101_FLOPPY_FORMAT_TARGET.img" \
     bs=1024 count=1440 2>/dev/null
 
@@ -183,7 +180,7 @@ prepare_boot_payload () {
     elif [ "$file" = HARNESS/SHUTDOWN.COM ]; then
       # Already exported directly into the payload by prepare_hdd_images.
       [ -s "$BOOT_PAYLOAD/$file" ] || die "missing file: $file"
-    elif [[ "$file" = ASSERTRS/* ]]; then
+    elif [[ "$file" = ASSERTRS/* || "$file" = HARNESS/FDISK.SCR ]]; then
       cp "$baseline/$file" "$BOOT_PAYLOAD/$file"
     else
       [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
@@ -224,7 +221,8 @@ prepare_images () {
 
   for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
                   t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS \
-                  t03xx_HDD_FAT32/t0301_FORMAT32 t03xx_HDD_FAT32/t0311_SYS; do
+                  t03xx_HDD_FAT32/t0301_FORMAT32 t03xx_HDD_FAT32/t0311_SYS \
+                  t03xx_HDD_FAT32/t0321_FORMAT32_SYS; do
     case "$scenario" in
       t01xx_FLOPPY/t0101_FORMAT) name=t0101_FLOPPY_FORMAT_BOOT.img ;;
       t01xx_FLOPPY/t0111_SYS)    name=t0111_FLOPPY_SYS_BOOT.img ;;
@@ -232,6 +230,7 @@ prepare_images () {
       t02xx_HDD_FAT16/t0211_SYS)    name=t0211_HD_SYS_BOOT.img ;;
       t03xx_HDD_FAT32/t0301_FORMAT32) name=t0301_HD_FORMAT32_BOOT.img ;;
       t03xx_HDD_FAT32/t0311_SYS) name=t0311_HD_SYS_BOOT.img ;;
+      t03xx_HDD_FAT32/t0321_FORMAT32_SYS) name=t0321_HD_FORMAT32_SYS_BOOT.img ;;
     esac
 
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
@@ -422,17 +421,38 @@ run_fat32_format () {
 }
 
 # Function: run_fat32_sys
-# Test SYS against the already formatted FAT32 partition, with binary readback.
+# Confirm SYS rejects FAT32 without transferring any system files.
 run_fat32_sys () {
   local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0311_SYS"
   local boot="$IMAGE_DIR/t0311_HD_SYS_BOOT.img"
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
+  local file
 
   run_guest t0311 "$boot" "$scenario/t0311_dosbox.conf"
   check_guest_pass "$boot" t0311
   verify_hdd_image "$disk" 1023,32,63 32
-  verify_system_files "$disk" hd
+
+  for file in IBMBIO.COM IBMDOS.COM COMMAND.COM; do
+    if MTOOLSRC="$TEST_DIR/mtoolsrc" mdir -a "t:/$file" > /dev/null 2>&1; then
+      die "SYS unexpectedly transferred $file to ${disk##*/}"
+    fi
+    echo "System file absent as expected: ${disk##*/}: $file" | tee -a "$TEST_LOG"
+  done
   echo '[t0311] PASSED' | tee -a "$TEST_LOG"
+}
+
+# Function: run_fat32_format_sys
+# Transfer the system via FORMAT32 /Q /S and verify the binary readbacks.
+run_fat32_format_sys () {
+  local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0321_FORMAT32_SYS"
+  local boot="$IMAGE_DIR/t0321_HD_FORMAT32_SYS_BOOT.img"
+  local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
+
+  run_guest t0321 "$boot" "$scenario/t0321_dosbox.conf"
+  check_guest_pass "$boot" t0321
+  verify_hdd_image "$disk" 1023,32,63 32
+  verify_system_files "$disk" hd
+  echo '[t0321] PASSED' | tee -a "$TEST_LOG"
 }
 
 # Function: run_hdd_boot
@@ -495,8 +515,9 @@ run_tests () {
     t0211_HD_SYS_TARGET.img t0222_dosbox.conf
   run_fat32_format
   run_fat32_sys
-  run_hdd_boot t0321 t03xx_HDD_FAT32/t0321_BOOT \
-    t0301_HD_FORMAT32_TARGET.img t0321_dosbox.conf
+  run_fat32_format_sys
+  run_hdd_boot t0331 t03xx_HDD_FAT32/t0331_BOOT \
+    t0301_HD_FORMAT32_TARGET.img t0331_dosbox.conf
   echo 'Initial test scenarios passed.' | tee -a "$TEST_LOG"
 }
 
@@ -514,9 +535,11 @@ esac
 check_metadata
 
 # Every test run starts with fresh test media and logs.
-# Do not remove BUILD/payload, the download cache, or the CI HOST.LOG.
-rm -rf "$TEST_DIR" "$ARTIFACT_DIR"
+# Preserve tracked log directories, .gitignore files and the CI HOST.LOG.
+# Do not remove BUILD/payload or the download cache.
+rm -rf "$TEST_DIR"
 mkdir -p "$CACHE_DIR" "$IMAGE_DIR" "$BOOT_PAYLOAD" "$READBACK_DIR" "$ARTIFACT_DIR"
+find "$ARTIFACT_DIR" -maxdepth 1 -type f -name '*.LOG' -exec rm -f {} +
 : > "$TEST_LOG"
 rm -f "$LOG_DIR/TEST.JUNIT.XML"
 

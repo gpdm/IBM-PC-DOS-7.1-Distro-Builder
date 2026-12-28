@@ -15,7 +15,7 @@ t00xx: .SYMBOLIC
     @echo [t00xx] BOOT: Baseline boot and DOS environment  >> $(TESTLOG)
 
 t0001: .SYMBOLIC
-    @echo [t0001] Verify PC DOS 7.1 boot and WMAKE  >> $(TESTLOG)
+    @echo [t0001] PC DOS 7.1 boot and WMAKE  >> $(TESTLOG)
     VER > $(ARTIFACTS)\T0001.LOG
     FIND "7.1" $(ARTIFACTS)\T0001.LOG > NUL
     @echo [t0001] PASSED  >> $(TESTLOG)

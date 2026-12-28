@@ -2,4 +2,7 @@
 A:
 CD \
 WMAKE -f A:\TEST.MK test
-SHUTDOWN /S
+CHOICE /C:YN /TY,5 Test executed, shutdown now?
+IF ERRORLEVEL 2 GOTO END
+IF ERRORLEVEL 1 SHUTDOWN /S
+:END

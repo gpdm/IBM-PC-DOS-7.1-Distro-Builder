@@ -15,12 +15,14 @@ t02xx: .SYMBOLIC
     @echo [t02xx] HDD_FAT16: FAT16 hard disk partitioning and system transfer  >> $(TESTLOG)
 
 partition: prep t02xx .SYMBOLIC
-    @echo [t0211] FDISK, FORMAT C: and SYS C: on FAT16  >> $(TESTLOG)
+    @echo [t0211] FDISK + FORMAT C: + SYS C:  >> $(TESTLOG)
     @echo FDISK  >> $(ARTIFACTS)\T0211.LOG
+# Use AUTOTYPE; fall back to FDISK.SCR if needed.
     FDISK >> $(ARTIFACTS)\T0211.LOG
+#   FDISK < A:\HARNESS\FDISK.SCR >> $(ARTIFACTS)\T0211.LOG
 
 t0211: .SYMBOLIC
-    @echo [t0211] FDISK, FORMAT C: and SYS C: on FAT16  >> $(TESTLOG)
+    @echo [t0211] FDISK + FORMAT C: + SYS C:  >> $(TESTLOG)
     FORMAT C: /AUTOTEST >> $(ARTIFACTS)\T0211.LOG
     SYS C: >> $(ARTIFACTS)\T0211.LOG
     @CALL SYSFILES.BAT C: >> $(ARTIFACTS)\T0211.LOG

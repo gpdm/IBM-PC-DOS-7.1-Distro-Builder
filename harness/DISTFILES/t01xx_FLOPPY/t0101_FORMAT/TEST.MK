@@ -15,7 +15,7 @@ t01xx: .SYMBOLIC
     @echo [t01xx] FLOPPY: Floppy system transfer and boot verification  >> $(TESTLOG)
 
 t0101: .SYMBOLIC
-    @echo [t0101] Transfer system files using FORMAT B: /S  >> $(TESTLOG)
+    @echo [t0101] FORMAT B: /S  >> $(TESTLOG)
     FORMAT B: /S /AUTOTEST > $(ARTIFACTS)\T0101.LOG
     @CALL SYSFILES.BAT B: >> $(ARTIFACTS)\T0101.LOG
     @echo [t0101] PASSED  >> $(TESTLOG)
