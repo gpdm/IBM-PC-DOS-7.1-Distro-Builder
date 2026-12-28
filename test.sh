@@ -48,16 +48,47 @@ source "$PROJECT_DIR/lib/build/common.sh"
 
 # Function: prepare_floppy_images
 # Create the boot floppy and the FORMAT /S and SYS test targets.
+#
+# NOTE: supported disk image format is uncompressed IBM DSKF only.
 prepare_floppy_images () {
+  local magic offset=0 lo hi
+
   [ -f "$BOOT_DONOR_IMAGE" ] || die "missing PC DOS 2000 boot disk: $BOOT_DONOR_IMAGE"
+
+  magic="$(od -An -tx1 -N 2 "$BOOT_DONOR_IMAGE" | tr -d '[:space:]')"
+
+  case "$magic" in
+    aa58|aa59)
+      read -r lo hi <<< "$(od -An -tu1 -j 38 -N 2 "$BOOT_DONOR_IMAGE")"
+      offset=$((lo + hi * 256))
+      [ "$offset" -ne 0 ] || offset=512
+      echo "IBM DSKF image detected, boot sector at offset $offset"
+      ;;
+    aa5a)
+      die 'compressed IBM DSKF images are not supported'
+      ;;
+  esac
+
   echo "Extract FAT12 boot sector from ${BOOT_DONOR_IMAGE##*/}"
-  dd if="$BOOT_DONOR_IMAGE" of="$STAGE_DIR/boot.bin" bs=512 count=1 2>/dev/null || die 'cannot extract FAT12 boot sector'
-  [ "$(bytes "$STAGE_DIR/boot.bin")" = 512 ] || die 'invalid FAT12 boot sector size'
-  [ "$(od -An -tx1 -j 510 -N 2 "$STAGE_DIR/boot.bin" | tr -d '[:space:]')" = 55aa ] || die 'invalid FAT12 boot sector signature'
+
+  dd if="$BOOT_DONOR_IMAGE" of="$STAGE_DIR/boot.bin" \
+    bs=1 skip="$offset" count=512 2>/dev/null ||
+    die 'cannot extract FAT12 boot sector'
+
+  [ "$(bytes "$STAGE_DIR/boot.bin")" = 512 ] ||
+    die 'invalid FAT12 boot sector size'
+
+  [ "$(od -An -tx1 -j 510 -N 2 "$STAGE_DIR/boot.bin" | tr -d '[:space:]')" = 55aa ] ||
+    die 'invalid FAT12 boot sector signature'
 
   make_image "$OUTPUT_DIR/BOOT.IMG" 1440 PCDOS71 yes
-  dd if=/dev/zero of="$OUTPUT_DIR/FLPFMT.IMG" bs=1024 count=1440 2>/dev/null
-  [ "$(bytes "$OUTPUT_DIR/FLPFMT.IMG")" = 1474560 ] || die 'wrong image size: FLPFMT.IMG'
+
+  dd if=/dev/zero of="$OUTPUT_DIR/FLPFMT.IMG" \
+    bs=1024 count=1440 2>/dev/null
+
+  [ "$(bytes "$OUTPUT_DIR/FLPFMT.IMG")" = 1474560 ] ||
+    die 'wrong image size: FLPFMT.IMG'
+
   make_image "$OUTPUT_DIR/FLPSYS.IMG" 1440 TEST no
 }
 
