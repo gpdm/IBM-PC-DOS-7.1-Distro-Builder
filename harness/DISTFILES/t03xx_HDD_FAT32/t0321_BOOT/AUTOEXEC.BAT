@@ -1,8 +1,0 @@
-@ECHO OFF
-C:
-CD \
-WMAKE -f C:\TEST.MK test
-CHOICE /C:YN /TY,5 Test executed, shutdown now?
-IF ERRORLEVEL 2 GOTO END
-IF ERRORLEVEL 1 SHUTDOWN /S
-:END
