@@ -93,7 +93,7 @@ apply_patches () {
     [[ "$file" != *$'\n'* ]] || die "ambiguous patch target: $target"
     file="${file#./}"
 
-    decompress_pklite "$payload" "$file"
+    decompress_executable "$payload" "$file"
 
     xxd -g 1 -c 16 "$payload/$file" > "$hex" || die "cannot dump file: $file"
 

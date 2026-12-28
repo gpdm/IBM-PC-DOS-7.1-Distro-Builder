@@ -26,7 +26,7 @@
 # Library-managed variables:
 #   UPX, PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.2"
+BUILD_LIB_COMMON__VER="0.3.3"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -802,25 +802,29 @@ finish_image () {
   convert_image "$img" "$size"
 }
 
-# Function: decompress_pklite
-# Decompress a PKLITE compressed executable if necessary.
+# Function: decompress_executable
+# Decompress a packed executable if necessary.
 # Parameters:
 # - $1: Payload directory
 # - $2: Payload filename
-decompress_pklite () {
-  local payload="$1" file="$2" unpack_dir
+decompress_executable () {
+  local payload="$1" file="$2" unpack_dir info
   local unpacked
 
-  if deark -l "$payload/$file" 2>&1 |
-    grep -F 'compressed with PKLITE' >/dev/null; then
+  info="$(deark -l "$payload/$file" 2>&1)" || true
+  if printf '%s\n' "$info" |
+    grep -F -e 'Standard warning about executable decompression' -e '"-opt execomp"' >/dev/null; then
 
-    echo "Decompress PKLITE: $file"
+    echo "Decompress executable: $file"
 
-    unpack_dir="$(mktemp -d "$STAGE_DIR/pklite.XXXXXX")" || die "cannot create PKLITE output directory"
-    deark -m pklite -od "$unpack_dir" "$payload/$file" || die "cannot decompress PKLITE: $file"
+    unpack_dir="$(mktemp -d "$STAGE_DIR/executable.XXXXXX")" || die "cannot create executable output directory"
+    info="$(deark -opt execomp -od "$unpack_dir" "$payload/$file" 2>&1)" || die "cannot decompress executable: $file: $info"
+    printf '%s\n' "$info"
+    printf '%s\n' "$info" |
+      grep -F 'Standard warning about executable decompression' >/dev/null || die "cannot decompress executable: $file"
     unpacked=("$unpack_dir"/*)
-    [ "${#unpacked[@]}" -eq 1 ] && [ -f "${unpacked[0]}" ] && [ -s "${unpacked[0]}" ] || die "unexpected PKLITE output: $file"
-    mv -f "${unpacked[0]}" "$payload/$file" || die "cannot replace PKLITE file: $file"
+    [ "${#unpacked[@]}" -eq 1 ] && [ -f "${unpacked[0]}" ] && [ -s "${unpacked[0]}" ] || die "unexpected executable output: $file"
+    mv -f "${unpacked[0]}" "$payload/$file" || die "cannot replace executable: $file"
     rmdir "$unpack_dir"
   fi
 }
@@ -835,7 +839,7 @@ compress_payload () {
   shift
 
   for file in "$@"; do
-    decompress_pklite "$payload" "$file"
+    decompress_executable "$payload" "$file"
 
     "$UPX" --8086 --best "$payload/$file" || die "cannot compress with UPX: $file"
     "$UPX" -t "$payload/$file" || die "UPX integrity test failed: $file"
