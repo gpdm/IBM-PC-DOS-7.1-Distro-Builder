@@ -10,7 +10,6 @@ REM FDISK normally restarts DOS itself; reboot if it returns.
 SHUTDOWN /R
 GOTO END
 :PARTDONE
-REM A fresh DOS session has started, host must check partition table.
 ECHO REBOOTED>A:\PART.OK
 SHUTDOWN /S
 GOTO END
@@ -19,13 +18,8 @@ ECHO FAIL>A:\PART.OK
 SHUTDOWN /S
 GOTO END
 :FORMAT
-IF EXIST A:\RESULT.TXT DEL A:\RESULT.TXT
-WMAKE -f A:\TEST.MK test > A:\TEST.LOG
-IF ERRORLEVEL 1 GOTO FAIL
-ECHO PASS>A:\RESULT.TXT
-GOTO DONE
-:FAIL
-ECHO FAIL>A:\RESULT.TXT
-:DONE
+REM The host already collected the partition phase summary.
+IF EXIST A:\LOGS\TEST\TEST.LOG DEL A:\LOGS\TEST\TEST.LOG
+WMAKE -f A:\TEST.MK test
 SHUTDOWN /S
 :END

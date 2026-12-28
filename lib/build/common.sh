@@ -26,7 +26,7 @@
 # Library-managed variables:
 #   UPX, PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.3"
+BUILD_LIB_COMMON__VER="0.3.4"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -134,16 +134,33 @@ parse_args () {
 }
 
 # Function: check_tools
-# Check the host utilities required for a complete image build.
+# Check the common host utilities, enabled optional features and caller tools.
+# Call after parse_args so that the effective build options are known.
 # Parameters:
 # - $@: Additional required utilities
 check_tools () {
   local tool
+  local deps=(
+    curl unzip dd mktemp awk wc tr cp
+    mformat mcopy mdir mmd shasum tee find
+    "$@"
+  )
 
-  for tool in curl unzip dd mktemp awk wc tr cp mformat mcopy mdir shasum tee deark find gw "$@"; do
+  # Optional image formats.
+  if [ "$BUILD_HFE" = yes ] || [ "$BUILD_KRYOFLUX" = yes ]; then
+    deps+=(gw)
+  fi
+
+  # UPX compression also uses Deark to decompress existing packers.
+  if [ "$UPX_MODE" = YES ] ||
+     { [ "$UPX_MODE" = SELECT ] && [ "${UPX_SELECTION[0]+yes}" = yes ]; }; then
+    UPX="$(command -v upx || command -v upx-ucl)" || die 'required tool missing: upx or upx-ucl'
+    deps+=(deark "$UPX")
+  fi
+
+  for tool in "${deps[@]}"; do
     command -v "$tool" >/dev/null || die "required tool missing: $tool"
   done
-  UPX="$(command -v upx || command -v upx-ucl)" || die "required tool missing: upx"
 }
 
 # Function: check_metadata

@@ -23,20 +23,27 @@ BUILD_DIR="$PROJECT_DIR/BUILD"
 CACHE_DIR="$BUILD_DIR/cache"
 TEST_DIR="$BUILD_DIR/test"
 IMAGE_DIR="$TEST_DIR/images"
+BOOT_PAYLOAD="$TEST_DIR/boot-payload"
+READBACK_DIR="$TEST_DIR/readback"
+LOG_DIR="$PROJECT_DIR/LOGS/TEST"
+TEST_LOG="$LOG_DIR/TEST.LOG"
+ARTIFACT_DIR="$LOG_DIR/ARTIFACT"
+
+# Common fetch() requires STAGE_DIR for its verified cache transfer.
+# This is the fixed test directory, not a separate temporary directory.
+STAGE_DIR="$TEST_DIR"
 HARNESS_DIR="$PROJECT_DIR/harness"
 SOURCES_FILE="$HARNESS_DIR/sources.conf"
 FILES_FILE="$HARNESS_DIR/files.conf"
 DOS_PAYLOAD_DIR="${DOS_PAYLOAD_DIR:-$BUILD_DIR/payload}"
-RUN_TESTS="${RUN_TESTS:-0}"
 TEST_TIMEOUT="${TEST_TIMEOUT:-600}"
 BOOT_DONOR_IMAGE="${BOOT_DONOR_IMAGE:-$BUILD_DIR/extracted/pcdos2000/IMAGES/PCDOS_1.DSK}"
 DOSBOX_BIN="${DOSBOX_BIN:-/Applications/DOSBox-X.app/Contents/MacOS/dosbox-x}"
 
-# HDD geometries (cylinders, heads, sectors).
-HD16_CHS="260,16,63"
-HD32_CHS="1023,32,63"
-
 # Build option defaults are defined in lib/build/common.sh.
+# Test the patched builder payload without UPX compression.
+UPX_MODE=NO
+
 PINS=()
 FILE_ROWS=()
 
@@ -48,8 +55,6 @@ source "$PROJECT_DIR/lib/build/common.sh"
 
 # Function: prepare_floppy_images
 # Create the boot floppy and the FORMAT /S and SYS test targets.
-#
-# NOTE: supported disk image format is uncompressed IBM DSKF only.
 prepare_floppy_images () {
   local magic offset=0 lo hi
 
@@ -71,25 +76,31 @@ prepare_floppy_images () {
 
   echo "Extract FAT12 boot sector from ${BOOT_DONOR_IMAGE##*/}"
 
-  dd if="$BOOT_DONOR_IMAGE" of="$STAGE_DIR/boot.bin" \
+  dd if="$BOOT_DONOR_IMAGE" of="$TEST_DIR/boot.bin" \
     bs=1 skip="$offset" count=512 2>/dev/null ||
     die 'cannot extract FAT12 boot sector'
 
-  [ "$(bytes "$STAGE_DIR/boot.bin")" = 512 ] ||
+  [ "$(bytes "$TEST_DIR/boot.bin")" = 512 ] ||
     die 'invalid FAT12 boot sector size'
 
-  [ "$(od -An -tx1 -j 510 -N 2 "$STAGE_DIR/boot.bin" | tr -d '[:space:]')" = 55aa ] ||
+  [ "$(od -An -tx1 -j 510 -N 2 "$TEST_DIR/boot.bin" | tr -d '[:space:]')" = 55aa ] ||
     die 'invalid FAT12 boot sector signature'
 
-  make_image "$OUTPUT_DIR/BOOT.IMG" 1440 PCDOS71 yes
+  # The IBM boot sector requires IBMBIO.COM and IBMDOS.COM as the
+  # first two physical root directory entries. Set the label later.
+  mformat -i "$IMAGE_DIR/t0001_BOOT.img" -C -f 1440 -B "$TEST_DIR/boot.bin" :: ||
+    die 'cannot format t0001_BOOT.img'
 
-  dd if=/dev/zero of="$OUTPUT_DIR/FLPFMT.IMG" \
+  [ "$(bytes "$IMAGE_DIR/t0001_BOOT.img")" = 1474560 ] ||
+    die 'wrong image size: t0001_BOOT.img'
+
+  dd if=/dev/zero of="$IMAGE_DIR/t0101_FLOPPY_FORMAT_TARGET.img" \
     bs=1024 count=1440 2>/dev/null
 
-  [ "$(bytes "$OUTPUT_DIR/FLPFMT.IMG")" = 1474560 ] ||
-    die 'wrong image size: FLPFMT.IMG'
+  [ "$(bytes "$IMAGE_DIR/t0101_FLOPPY_FORMAT_TARGET.img")" = 1474560 ] ||
+    die 'wrong image size: t0101_FLOPPY_FORMAT_TARGET.img'
 
-  make_image "$OUTPUT_DIR/FLPSYS.IMG" 1440 TEST no
+  make_image "$IMAGE_DIR/t0111_FLOPPY_SYS_TARGET.img" 1440 TEST no
 }
 
 # Function: verify_hdd_image
@@ -113,98 +124,95 @@ verify_hdd_image () {
     *) die "unexpected partition type in ${img##*/}: $type" ;;
   esac
 
-  printf 'drive t: file="%s" partition=1\n' "$img" > "$STAGE_DIR/mtoolsrc"
-  MTOOLSRC="$STAGE_DIR/mtoolsrc" mdir t: > /dev/null || die "cannot access image: ${img##*/}"
+  printf 'drive t: file="%s" partition=1\n' "$img" > "$TEST_DIR/mtoolsrc"
+  MTOOLSRC="$TEST_DIR/mtoolsrc" mdir t: > /dev/null || die "cannot access image: ${img##*/}"
 }
 
 # Function: prepare_hdd_images
 # Create disposable blank and formatted HDD images in one DOSBox-X session.
 prepare_hdd_images () {
-  local conf="$STAGE_DIR/autoexec-images"
-  mkdir -p "$STAGE_DIR/distfiles/HARNESS"
+  local log="$LOG_DIR/IMAGES.LOG"
+  local tail_pid rc=0
 
-  cat > "$conf" <<EOF
-[dosbox]
-fastbioslogo = true
-startbanner = false
-working directory option = default
-working directory default = .
+  mkdir -p "$BOOT_PAYLOAD/HARNESS"
+  : > "$log"
 
-[dos]
-ver = 7.1
+  echo "Dispatching HDD image creation to DOSBox-X ..."
+  echo "HDD image creation log: $log"
 
-[autoexec]
-@ECHO OFF
-IMGMAKE HD16FMT.IMG -t hd -chs $HD16_CHS -nofs
-IMGMAKE HD16SYS.IMG -t hd -chs $HD16_CHS -nofs
-IMGMAKE HD32FMT.IMG -t hd -chs $HD32_CHS -nofs
-IMGMAKE FAT16.IMG -t hd -chs $HD16_CHS -fat 16
-IMGMAKE FAT32.IMG -t hd -chs $HD32_CHS -fat 32
-IMGMAKE HARNESS.IMG -t hd -chs $HD16_CHS -fat 16
-MOUNT T "$STAGE_DIR/distfiles/HARNESS"
-COPY Z:\BIN\SHUTDOWN.COM T:\SHUTDOWN.COM
-EXIT
-EOF
+  tail -f "$log" &
+  tail_pid=$!
 
   (
-    cd "$OUTPUT_DIR"
-    "$DOSBOX_BIN" -defaultdir "$OUTPUT_DIR" -conf "$conf"
-  ) || die 'cannot create HDD images'
+    cd "$IMAGE_DIR"
+    "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$HARNESS_DIR/test/autoexec-hdinit" > /dev/null 2>&1
+  ) || rc=$?
 
-  [ -s "$STAGE_DIR/distfiles/HARNESS/SHUTDOWN.COM" ] || die 'missing DOSBox-X SHUTDOWN.COM'
-  verify_hdd_image "$OUTPUT_DIR/HD16FMT.IMG" "$HD16_CHS" none
-  verify_hdd_image "$OUTPUT_DIR/HD16SYS.IMG" "$HD16_CHS" none
-  verify_hdd_image "$OUTPUT_DIR/HD32FMT.IMG" "$HD32_CHS" none
-  verify_hdd_image "$OUTPUT_DIR/FAT16.IMG" "$HD16_CHS" 16
-  verify_hdd_image "$OUTPUT_DIR/FAT32.IMG" "$HD32_CHS" 32
-  verify_hdd_image "$OUTPUT_DIR/HARNESS.IMG" "$HD16_CHS" 16
+  kill "$tail_pid" 2>/dev/null || true
+  wait "$tail_pid" 2>/dev/null || true
+
+  [ "$rc" -eq 0 ] || die "cannot create HDD images: $log"
+  grep -Fq 'HDD image creation: run completed' "$log" ||
+    die "HDD image creation did not complete: $log"
+
+  echo "Verifying generated HDD images ..."
+  [ -s "$BOOT_PAYLOAD/HARNESS/SHUTDOWN.COM" ] || die 'missing DOSBox-X SHUTDOWN.COM'
+  verify_hdd_image "$IMAGE_DIR/t0201_HD_FORMAT_TARGET.img" 260,16,63 none
+  verify_hdd_image "$IMAGE_DIR/t0211_HD_SYS_TARGET.img" 260,16,63 none
+  verify_hdd_image "$IMAGE_DIR/HD32FMT.IMG" 1023,32,63 none
+  verify_hdd_image "$IMAGE_DIR/FAT16.IMG" 260,16,63 16
+  verify_hdd_image "$IMAGE_DIR/FAT32.IMG" 1023,32,63 32
+  verify_hdd_image "$IMAGE_DIR/HARNESS.IMG" 260,16,63 16
+  echo "HDD image verification: PASSED" | tee -a "$log"
 }
 
 # Function: prepare_boot_payload
-# Reuse the common file table for the patched DOS files and test tools.
-# The "dist" entries are staged locally, not downloaded again.
+# Build one ordered payload directly from the patched DOS files and test tools.
 prepare_boot_payload () {
   local row file component member targets upx
+  local baseline="$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT"
 
-  DISTFILES_DIR="$STAGE_DIR/distfiles"
-  cp -R "$HARNESS_DIR/DISTFILES/0000_BOOT/ASSERTRS" "$DISTFILES_DIR/"
+  PAYLOAD_FILES=()
+  SUPPORT_FILES=()
+
   for row in "${FILE_ROWS[@]}"; do
     IFS='|' read -r file component member targets upx <<< "$row"
-    if targets_match "$targets" boot; then
-      [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $DOS_PAYLOAD_DIR/$file"
-      cp "$DOS_PAYLOAD_DIR/$file" "$DISTFILES_DIR/$file"
+    mkdir -p "$BOOT_PAYLOAD/$(dirname "$file")"
+    if [ "$component" != dist ]; then
+      extract "$component" "${member:-${file##*/}}" "$BOOT_PAYLOAD/$file"
+    elif [ "$file" = HARNESS/SHUTDOWN.COM ]; then
+      # Already exported directly into the payload by prepare_hdd_images.
+      [ -s "$BOOT_PAYLOAD/$file" ] || die "missing file: $file"
+    elif [[ "$file" = ASSERTRS/* ]]; then
+      cp "$baseline/$file" "$BOOT_PAYLOAD/$file"
+    else
+      [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
+      cp "$DOS_PAYLOAD_DIR/$file" "$BOOT_PAYLOAD/$file"
+    fi
+    PAYLOAD_FILES+=("$file")
+    if targets_match "$targets" support; then
+      SUPPORT_FILES+=("$file")
     fi
   done
 
-  BOOT_PAYLOAD="$STAGE_DIR/boot-payload"
-  prepare_payload "$BOOT_PAYLOAD" 1440 boot support
   [ "${PAYLOAD_FILES[0]}" = IBMBIO.COM ] &&
     [ "${PAYLOAD_FILES[1]}" = IBMDOS.COM ] &&
     [ "${PAYLOAD_FILES[2]}" = COMMAND.COM ] || die 'wrong IBM boot file order'
 
-  # Retain a list of the support files for injection into the actual SYS /
-  # FORMAT /S results. Never copy the kernel or COMMAND.COM into them.
-  select_payload_files support
-  SUPPORT_FILES=("${SELECTED_FILES[@]}")
-  copy_payload "$BOOT_PAYLOAD" "$OUTPUT_DIR/BOOT.IMG" "${PAYLOAD_FILES[@]}" ||
+  # The first two physical root entries must be the IBM system files.
+  copy_payload "$BOOT_PAYLOAD" "$IMAGE_DIR/t0001_BOOT.img" IBMBIO.COM IBMDOS.COM ||
+    die 'boot system files do not fit'
+  mlabel -i "$IMAGE_DIR/t0001_BOOT.img" ::PCDOS71 ||
+    die 'cannot label t0001_BOOT.img'
+  copy_payload "$BOOT_PAYLOAD" "$IMAGE_DIR/t0001_BOOT.img" "${PAYLOAD_FILES[@]:2}" ||
     die 'boot floppy payload does not fit'
-  mattrib -i "$OUTPUT_DIR/BOOT.IMG" +h +s +r ::IBMBIO.COM ::IBMDOS.COM
-}
-
-# Function: prepare_scenario
-# Stage the scenario-specific CONFIG.SYS, AUTOEXEC.BAT and TEST.MK.
-prepare_scenario () {
-  local scenario="$1"
-  DISTFILES_DIR="$HARNESS_DIR/DISTFILES/$scenario"
-  prepare_payload "$STAGE_DIR/$scenario" 1440 scenario
+  mattrib -i "$IMAGE_DIR/t0001_BOOT.img" +h +s +r ::IBMBIO.COM ::IBMDOS.COM
 }
 
 # Function: prepare_images
-# Create pristine images, then populate the donor and scenario boot disks.
+# Create test images directly in their final directory.
 prepare_images () {
   local scenario name
-  mkdir -p "$OUTPUT_DIR"
-
   echo "Preparing floppy images..."
   prepare_floppy_images
 
@@ -214,46 +222,83 @@ prepare_images () {
   echo "Preparing boot payload..."
   prepare_boot_payload
 
-  for scenario in 0100_FLOPPY_FORMAT 0110_FLOPPY_SYS 0200_HD_FORMAT 0210_HD_SYS; do
+  for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
+                  t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS; do
     case "$scenario" in
-      0100_FLOPPY_FORMAT) name=FMTBOOT.IMG ;;
-      0110_FLOPPY_SYS)    name=SYSBOOT.IMG ;;
-      0200_HD_FORMAT)     name=HDFBOOT.IMG ;;
-      0210_HD_SYS)        name=HDSBOOT.IMG ;;
+      t01xx_FLOPPY/t0101_FORMAT) name=t0101_FLOPPY_FORMAT_BOOT.img ;;
+      t01xx_FLOPPY/t0111_SYS)    name=t0111_FLOPPY_SYS_BOOT.img ;;
+      t02xx_HDD_FAT16/t0201_FORMAT) name=t0201_HD_FORMAT_BOOT.img ;;
+      t02xx_HDD_FAT16/t0211_SYS)    name=t0211_HD_SYS_BOOT.img ;;
     esac
 
-    cp "$OUTPUT_DIR/BOOT.IMG" "$OUTPUT_DIR/$name"
-    prepare_scenario "$scenario"
-    copy_payload "$STAGE_DIR/$scenario" "$OUTPUT_DIR/$name" "${PAYLOAD_FILES[@]}" ||
+    cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
+    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
       die "scenario files do not fit: $scenario"
   done
 
-  # The boot-check scenario must not be copied onto the test targets yet.
-  # FORMAT and SYS must create the system files and boot sectors first.
-  prepare_scenario 0120_FLOPPY_BOOT
-  prepare_scenario 0000_BOOT
-  copy_payload "$STAGE_DIR/0000_BOOT" "$OUTPUT_DIR/BOOT.IMG" "${PAYLOAD_FILES[@]}" ||
+  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
     die 'baseline boot files do not fit'
 }
 
 # Function: run_dosbox
-# Run a real DOS test with a host-side deadline, without mounting host files.
+# Return to the caller even on failure so the guest logs can be collected.
 run_dosbox () {
   local conf="$1" pid started="$SECONDS"
   (
     cd "$IMAGE_DIR"
-    exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf"
+    exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" > /dev/null 2>&1
   ) &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$((SECONDS - started))" -ge "$TEST_TIMEOUT" ]; then
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
-      die "DOSBox-X timeout: $conf"
+      echo "ERROR: DOSBox-X timeout: $conf"
+      return 1
     fi
     sleep 1
   done
-  wait "$pid" || die "DOSBox-X failed: $conf"
+  wait "$pid"
+}
+
+# Function: collect_guest_logs
+# Aggregate DOS test summaries and retain the individual artifact log.
+# The host emits the final PASSED marker only after all host checks succeed.
+collect_guest_logs () {
+  local img="$1" id="$2" artifact
+  artifact="$(printf '%s.LOG' "$id" | tr '[:lower:]' '[:upper:]')"
+
+  if ! mtype -i "$img" "::/LOGS/TEST/TEST.LOG" 2>/dev/null |
+       tr -d '\r' |
+       sed "/^\[$id\][[:space:]]*PASSED[[:space:]]*$/d" |
+       tee -a "$TEST_LOG"; then
+    echo "No guest test log available: ${img##*/}" | tee -a "$TEST_LOG"
+  fi
+
+  if mdir -i "$img" "::/LOGS/TEST/ARTIFACT/$artifact" > /dev/null 2>&1; then
+    mtype -i "$img" "::/LOGS/TEST/ARTIFACT/$artifact" > "$ARTIFACT_DIR/$artifact" ||
+      die "cannot collect artifact: $artifact"
+  fi
+}
+
+# Function: run_guest
+# Always collect the DOS logs after the emulator has stopped.
+run_guest () {
+  local id="$1" img="$2" conf="$3" rc=0
+  echo "Dispatching $id to DOSBox-X ..." | tee -a "$TEST_LOG"
+  run_dosbox "$conf" || rc=$?
+  collect_guest_logs "$img" "$id"
+  [ "$rc" -eq 0 ] || die "DOSBox-X failed: $id"
+}
+
+# Function: check_guest_pass
+# Require the original TEST.MK PASSED marker from the guest.
+check_guest_pass () {
+  local img="$1" id="$2"
+  mtype -i "$img" "::/LOGS/TEST/TEST.LOG" |
+    tr -d '\r' |
+    grep -E "^\[$id\][[:space:]]+PASSED[[:space:]]*$" > /dev/null ||
+    die "test did not pass: $id (${img##*/})"
 }
 
 # Function: check_marker
@@ -266,22 +311,29 @@ check_marker () {
 }
 
 # Function: verify_system_files
-# Check that the transferred system files match the patched source files.
-# For HDDs, access the first partition via an explicit mtools drive.
+# Keep each image's binary readbacks in its own directory.
 verify_system_files () {
-  local img="$1" kind="$2" file
-  mkdir -p "$STAGE_DIR/verify"
+  local img="$1" kind="$2" file name readback
+  name="${img##*/}"
+  readback="$READBACK_DIR/${name%.img}"
+  mkdir -p "$readback"
+
   if [ "$kind" = hd ]; then
-    printf 'drive t: file="%s" partition=1\n' "$img" > "$STAGE_DIR/mtoolsrc"
+    printf 'drive t: file="%s" partition=1\n' "$img" > "$TEST_DIR/mtoolsrc"
   fi
+
   for file in IBMBIO.COM IBMDOS.COM COMMAND.COM; do
+    rm -f "$readback/$file"
     if [ "$kind" = hd ]; then
-      MTOOLSRC="$STAGE_DIR/mtoolsrc" mcopy -o "t:/$file" "$STAGE_DIR/verify/$file"
+      MTOOLSRC="$TEST_DIR/mtoolsrc" mcopy "t:/$file" "$readback/$file" ||
+        die "cannot read back $file from $name"
     else
-      mcopy -o -i "$img" "::$file" "$STAGE_DIR/verify/$file"
+      mcopy -i "$img" "::$file" "$readback/$file" ||
+        die "cannot read back $file from $name"
     fi
-    cmp -s "$BOOT_PAYLOAD/$file" "$STAGE_DIR/verify/$file" ||
-      die "system file mismatch: ${img##*/}: $file"
+    cmp -s "$BOOT_PAYLOAD/$file" "$readback/$file" ||
+      die "system file mismatch: $name: $file"
+    echo "Readback verified: $name: $file" | tee -a "$TEST_LOG"
   done
 }
 
@@ -302,62 +354,69 @@ verify_partition () {
 }
 
 # Function: run_floppy_boot
-# Prepare and boot the actual result of FORMAT /S or SYS, with no donor attached.
+# Verify and boot the actual FORMAT /S or SYS result, without its donor.
 run_floppy_boot () {
-  local name="$1" img="$IMAGE_DIR/$1" conf="$STAGE_DIR/$1.conf"
-  local scenario="$HARNESS_DIR/DISTFILES/0120_FLOPPY_BOOT"
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
+  local img="$IMAGE_DIR/$3" conf="$4"
 
-  echo "Test 0120_FLOPPY_BOOT: $name"
+  echo "Verifying $id: ${img##*/}" | tee -a "$TEST_LOG"
   verify_system_files "$img" floppy
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
-    die "boot-check tools do not fit: $name"
-  copy_payload "$STAGE_DIR/0120_FLOPPY_BOOT" "$img" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
+    die "boot-check tools do not fit: ${img##*/}"
+  copy_payload "$scenario" "$img" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
     die "boot-check startup files do not fit: ${img##*/}"
-  sed "s/@TARGET@/$name/g" "$scenario/dosbox.conf" > "$conf"
-  run_dosbox "$conf"
-  check_marker "$img" RESULT.TXT PASS
+  run_guest "$id" "$img" "$scenario/$conf"
+  check_guest_pass "$img" "$id"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_hdd_test
-# Start FDISK, wait for the guest reboot/poweroff, verify the MBR, then
-# start a separate VM session to format the now-partitioned disk.
+# Keep the original FDISK/reboot and format sequence; verify the final transfer.
 run_hdd_test () {
-  local scenario="$HARNESS_DIR/DISTFILES/$1"
-  local boot="$IMAGE_DIR/$2" disk="$IMAGE_DIR/$3"
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
+  local boot="$IMAGE_DIR/$3" disk="$IMAGE_DIR/$4"
 
-  echo "Test $1"
-  run_dosbox "$scenario/dosbox.conf"
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox-fdisk.conf"
   check_marker "$boot" PART.OK REBOOTED
   verify_partition "$disk"
-  printf 'FORMAT\r\n' > "$STAGE_DIR/RUNFMT.TAG"
-  mcopy -i "$boot" "$STAGE_DIR/RUNFMT.TAG" ::RUNFMT.TAG
-  run_dosbox "$scenario/dosbox-format.conf"
-  check_marker "$boot" RESULT.TXT PASS
-  verify_hdd_image "$disk" "$HD16_CHS" 16
+
+  printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
+  mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox-format.conf"
+  check_guest_pass "$boot" "$id"
+  verify_hdd_image "$disk" 260,16,63 16
   verify_system_files "$disk" hd
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_tests
-# Prototype runner, opt in only. Default invocation prepares images.
+# Execute the test groups in the order defined by harness/test/TEST.MK.
 run_tests () {
-  echo "Test 0000_BOOT"
-  run_dosbox "$HARNESS_DIR/DISTFILES/0000_BOOT/dosbox.conf"
-  check_marker "$IMAGE_DIR/BOOT.IMG" RESULT.TXT PASS
+  run_guest t0001 "$IMAGE_DIR/t0001_BOOT.img" \
+    "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT/t0001_dosbox.conf"
+  check_guest_pass "$IMAGE_DIR/t0001_BOOT.img" t0001
+  echo '[t0001] PASSED' | tee -a "$TEST_LOG"
 
-  echo "Test 0100_FLOPPY_FORMAT"
-  run_dosbox "$HARNESS_DIR/DISTFILES/0100_FLOPPY_FORMAT/dosbox.conf"
-  check_marker "$IMAGE_DIR/FMTBOOT.IMG" RESULT.TXT PASS
+  run_guest t0101 "$IMAGE_DIR/t0101_FLOPPY_FORMAT_BOOT.img" \
+    "$HARNESS_DIR/DISTFILES/t01xx_FLOPPY/t0101_FORMAT/t0101_dosbox.conf"
+  check_guest_pass "$IMAGE_DIR/t0101_FLOPPY_FORMAT_BOOT.img" t0101
+  echo '[t0101] PASSED' | tee -a "$TEST_LOG"
 
-  echo "Test 0110_FLOPPY_SYS"
-  run_dosbox "$HARNESS_DIR/DISTFILES/0110_FLOPPY_SYS/dosbox.conf"
-  check_marker "$IMAGE_DIR/SYSBOOT.IMG" RESULT.TXT PASS
+  run_guest t0111 "$IMAGE_DIR/t0111_FLOPPY_SYS_BOOT.img" \
+    "$HARNESS_DIR/DISTFILES/t01xx_FLOPPY/t0111_SYS/t0111_dosbox.conf"
+  check_guest_pass "$IMAGE_DIR/t0111_FLOPPY_SYS_BOOT.img" t0111
+  echo '[t0111] PASSED' | tee -a "$TEST_LOG"
 
-  run_floppy_boot FLPFMT.IMG
-  run_floppy_boot FLPSYS.IMG
+  run_floppy_boot t0121 t01xx_FLOPPY/t0121_BOOT_FORMAT \
+    t0101_FLOPPY_FORMAT_TARGET.img t0121_dosbox-format.conf
+  run_floppy_boot t0122 t01xx_FLOPPY/t0122_BOOT_SYS \
+    t0111_FLOPPY_SYS_TARGET.img t0122_dosbox-sys.conf
 
-  run_hdd_test 0200_HD_FORMAT HDFBOOT.IMG HD16FMT.IMG
-  run_hdd_test 0210_HD_SYS HDSBOOT.IMG HD16SYS.IMG
-  echo 'Initial test scenarios passed.'
+  run_hdd_test t0201 t02xx_HDD_FAT16/t0201_FORMAT \
+    t0201_HD_FORMAT_BOOT.img t0201_HD_FORMAT_TARGET.img
+  run_hdd_test t0211 t02xx_HDD_FAT16/t0211_SYS \
+    t0211_HD_SYS_BOOT.img t0211_HD_SYS_TARGET.img
+  echo 'Initial test scenarios passed.' | tee -a "$TEST_LOG"
 }
 
 # -----------------------
@@ -365,38 +424,32 @@ run_tests () {
 # -----------------------
 
 parse_args "$@"
-check_tools 7zz od mattrib mmd mtype cmp sed "$DOSBOX_BIN"
-case "$RUN_TESTS" in
-  0|1) ;;
-  *) die 'RUN_TESTS must be 0 or 1' ;;
-esac
+check_tools 7zz od mattrib mtype mlabel cmp sed grep tail "$DOSBOX_BIN"
+
 case "$TEST_TIMEOUT" in
   ''|*[!0-9]*|0*) die 'TEST_TIMEOUT must be a positive number of seconds' ;;
 esac
 [ -d "$DOS_PAYLOAD_DIR" ] || die "missing DOS payload: $DOS_PAYLOAD_DIR (run build.sh first)"
 check_metadata
 
-mkdir -p "$CACHE_DIR" "$TEST_DIR"
-STAGE_DIR="$(mktemp -d "$BUILD_DIR/stage.XXXXXX")"
-trap exit_function EXIT
-
-OUTPUT_DIR="$STAGE_DIR/out"
-ARCHIVE_MANIFEST_FILE="$STAGE_DIR/archives.manifest.txt"
+# Every test run starts with fresh test media and logs.
+# Do not remove BUILD/payload, the download cache, or the CI HOST.LOG.
+rm -rf "$TEST_DIR" "$ARTIFACT_DIR"
+mkdir -p "$CACHE_DIR" "$IMAGE_DIR" "$BOOT_PAYLOAD" "$READBACK_DIR" "$ARTIFACT_DIR"
+: > "$TEST_LOG"
+rm -f "$LOG_DIR/TEST.JUNIT.XML"
 
 # -----------------------
 # Main
 # -----------------------
 
 load_sources
-load_files boot support scenario
+load_files boot support
 fetch_sources
 prepare_images
-publish_images
 
 echo "Test images: $IMAGE_DIR"
-if [ "$RUN_TESTS" = 1 ]; then
-  run_tests
-fi
+run_tests
 
 # -----------------------
 # Previous 3CCFGCLI test implementation (inactive)

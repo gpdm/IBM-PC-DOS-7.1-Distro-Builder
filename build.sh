@@ -17,6 +17,9 @@ FILES_FILE="$PROJECT_DIR/files.conf"
 DISTFILES_DIR="$PROJECT_DIR/DISTFILES"
 
 # Build option defaults are defined in lib/build/common.sh.
+# This builder does not compress executables yet.
+UPX_MODE=NO
+
 PINS=()
 FILE_ROWS=()
 
@@ -116,7 +119,7 @@ apply_patches () {
 # -----------------------
 
 parse_args "$@"
-check_tools 7zz xxd patch
+check_tools 7zz xxd patch deark
 check_metadata
 
 mkdir -p "$CACHE_DIR" "$EXTRACTED_DIR" "$PAYLOAD_DIR" "$IMAGE_DIR"

@@ -1,0 +1,27 @@
+# Case: t0211 t0211_SYS
+LOGS = A:\LOGS\TEST
+ARTIFACTS = $(LOGS)\ARTIFACT
+TESTLOG = $(LOGS)\TEST.LOG
+
+all: test .SYMBOLIC
+test: prep t02xx t0211 .SYMBOLIC
+
+prep: .SYMBOLIC
+    @if not exist A:\LOGS\NUL mkdir A:\LOGS
+    @if not exist $(LOGS)\NUL mkdir $(LOGS)
+    @if not exist $(ARTIFACTS)\NUL mkdir $(ARTIFACTS)
+
+t02xx: .SYMBOLIC
+    @echo [t02xx] HDD_FAT16: FAT16 hard disk partitioning and system transfer  >> $(TESTLOG)
+
+partition: prep t02xx .SYMBOLIC
+    @echo [t0211] FDISK, FORMAT C: and SYS C: on FAT16  >> $(TESTLOG)
+    @echo FDISK  >> $(ARTIFACTS)\T0211.LOG
+    FDISK >> $(ARTIFACTS)\T0211.LOG
+
+t0211: .SYMBOLIC
+    @echo [t0211] FDISK, FORMAT C: and SYS C: on FAT16  >> $(TESTLOG)
+    FORMAT C: /AUTOTEST >> $(ARTIFACTS)\T0211.LOG
+    SYS C: >> $(ARTIFACTS)\T0211.LOG
+    @CALL SYSFILES.BAT C: >> $(ARTIFACTS)\T0211.LOG
+    @echo [t0211] PASSED  >> $(TESTLOG)

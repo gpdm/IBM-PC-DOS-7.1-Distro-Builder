@@ -1,0 +1,5 @@
+@ECHO OFF
+A:
+CD \
+WMAKE -f A:\TEST.MK test
+SHUTDOWN /S
