@@ -18,5 +18,5 @@ t0501: .SYMBOLIC
     @echo [t0501] SETVER resident and command line version table >> $(TESTLOG)
     C:\DOS\MEM.EXE /C > $(ARTIFACTS)\T0501.LOG
     SETVER >> $(ARTIFACTS)\T0501.LOG
-    CALL NFIND.BAT "SETVER device not loaded." $(ARTIFACTS)\T0501.LOG
+    CALL NFIND.BAT "not loaded." $(ARTIFACTS)\T0501.LOG
     @echo [t0501] PASSED >> $(TESTLOG)

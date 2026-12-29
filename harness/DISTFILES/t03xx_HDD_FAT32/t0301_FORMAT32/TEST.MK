@@ -18,6 +18,11 @@ formatprep: .SYMBOLIC
 t03xx: .SYMBOLIC
     @echo [t03xx] HDD_FAT32: FAT32 hard disk partitioning and system transfer  >> $(TESTLOG)
 
+wipe: prep .SYMBOLIC
+    @echo DEBUG: Wipe MBR  >> $(ARTIFACTS)\T0301.LOG
+    DEBUG < A:\HARNESS\DISKWIPE.DBG >> $(ARTIFACTS)\T0301.LOG
+    @echo WIPED>A:\WIPE.TAG
+
 partition: prep t03xx .SYMBOLIC
     @echo STARTED>A:\PART.TAG
     @echo [t0301] FDISK32 + FORMAT32  >> $(TESTLOG)

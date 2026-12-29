@@ -1,11 +1,17 @@
 @ECHO OFF
 A:
 CD \
-REM Select the phase across the FDISK reboot.
+REM Select the phase across the wipe and FDISK reboots.
 IF EXIST A:\RUNFMT.TAG GOTO FORMAT
 IF EXIST A:\PART.TAG GOTO PARTDONE
+IF EXIST A:\WIPE.TAG GOTO PARTITION
+WMAKE -f A:\TEST.MK wipe
+IF ERRORLEVEL 1 GOTO PARTFAIL
+GOTO REBOOT
+:PARTITION
 WMAKE -f A:\TEST.MK partition
 IF ERRORLEVEL 1 GOTO PARTFAIL
+:REBOOT
 REM Reboot after WMAKE has returned, if FDISK did not reboot itself.
 SHUTDOWN /R
 GOTO END

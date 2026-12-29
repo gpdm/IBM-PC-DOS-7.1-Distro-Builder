@@ -183,6 +183,8 @@ prepare_boot_payload () {
       cp "$HARNESS_DIR/test/asserters/${file##*/}" "$BOOT_PAYLOAD/$file"
     elif [ "$file" = HARNESS/FDISK.SCR ]; then
       cp "$HARNESS_DIR/test/helpers/FDISK.SCR" "$BOOT_PAYLOAD/$file"
+    elif [ "$file" = HARNESS/DISKWIPE.DBG ]; then
+      cp "$HARNESS_DIR/test/helpers/diskwipe.dbg" "$BOOT_PAYLOAD/$file"
     elif [ "$file" = HARNESS/RAMTEST.BAT ]; then
       cp "$HARNESS_DIR/test/helpers/${file##*/}" "$BOOT_PAYLOAD/$file"
     else
@@ -406,14 +408,31 @@ run_floppy_boot () {
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
+# Function: reset_partition_test
+# Clear previous phase markers and results once, before the first guest boot.
+reset_partition_test () {
+  local boot="$1" id="$2" artifact file
+  artifact="$(printf '%s.LOG' "$id" | tr '[:lower:]' '[:upper:]')"
+  for file in WIPE.TAG PART.TAG PART.OK RUNFMT.TAG LOGS/TEST/TEST.LOG "LOGS/TEST/ARTIFACT/$artifact"; do
+    if mdir -a -i "$boot" "::/$file" > /dev/null 2>&1; then
+      mattrib -i "$boot" -a -h -r -s "::/$file" ||
+        die "cannot clear previous test artifact attributes: $file"
+      mdel -i "$boot" "::/$file" || die "cannot remove previous test artifact: $file"
+    fi
+  done
+  rm -f "$ARTIFACT_DIR/$artifact"
+}
+
 # Function: run_hdd_test
-# Keep the original FDISK/reboot and format sequence; verify the final transfer.
+# Wipe, reboot, partition, reboot and format; verify the final transfer.
 run_hdd_test () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
   local boot="$IMAGE_DIR/$3" disk="$IMAGE_DIR/$4"
 
+  reset_partition_test "$boot" "$id"
   run_guest "$id" "$boot" "$scenario/${id}_dosbox-fdisk.conf"
   check_marker "$boot" PART.OK REBOOTED
+  check_marker "$boot" WIPE.TAG WIPED
   verify_partition "$disk"
 
   printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
@@ -426,15 +445,17 @@ run_hdd_test () {
 }
 
 # Function: run_fat32_format
-# Partition a blank disk using FDISK32, reboot, format, and validate FAT32.
+# Wipe, reboot, partition with FDISK32, reboot, format, and validate FAT32.
 run_fat32_format () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/$2"
   local boot="$IMAGE_DIR/${id}_HD_FORMAT32_BOOT.img"
   local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img"
   local type signature active
 
+  reset_partition_test "$boot" "$id"
   run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
   check_marker "$boot" PART.OK REBOOTED
+  check_marker "$boot" WIPE.TAG WIPED
 
   type="$(od -An -tx1 -j 450 -N 1 "$disk" | tr -d '[:space:]')"
   signature="$(od -An -tx1 -j 510 -N 2 "$disk" | tr -d '[:space:]')"
@@ -710,7 +731,7 @@ run_tests () {
 # -----------------------
 
 parse_args "$@"
-check_tools 7zz od mattrib mtype mlabel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
+check_tools 7zz od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
 
 case "$TEST_TIMEOUT" in
   ''|*[!0-9]*|0*) die 'TEST_TIMEOUT must be a positive number of seconds' ;;
