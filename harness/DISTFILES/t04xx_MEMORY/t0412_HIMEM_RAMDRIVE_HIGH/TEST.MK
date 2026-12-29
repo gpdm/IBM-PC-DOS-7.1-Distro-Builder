@@ -30,13 +30,13 @@ t0412: .SYMBOLIC
     FIND "Checking Handle " $(ARTIFACTS)\T0412.LOG > NUL
     FIND "Try Moves from Wrap Area" $(ARTIFACTS)\T0412.LOG > NUL
     FIND "XMM Test Completed" $(ARTIFACTS)\T0412.LOG > NUL
-    CALL NFIND.BAT "Comparison Failed" $(ARTIFACTS)\T0412.LOG /I
-    CALL NFIND.BAT "Unexpected success" $(ARTIFACTS)\T0412.LOG /I
-    CALL NFIND.BAT "Move Extended with Odd Length" $(ARTIFACTS)\T0412.LOG /I
-    CALL NFIND.BAT "Move Extended with Length too long" $(ARTIFACTS)\T0412.LOG /I
-    CALL NFIND.BAT "Move Extended Base+Length too large" $(ARTIFACTS)\T0412.LOG /I
-    CALL NFIND.BAT "Move Extended from Invalid Handle" $(ARTIFACTS)\T0412.LOG /I
-    CALL NFIND.BAT "Move Extended overflowing end of Conventional" $(ARTIFACTS)\T0412.LOG /I
+    CALL NFIND.BAT "Comparison Failed" $(ARTIFACTS)\T0412.LOG
+    CALL NFIND.BAT "Unexpected success" $(ARTIFACTS)\T0412.LOG
+    CALL NFIND.BAT "Move Extended with Odd Length" $(ARTIFACTS)\T0412.LOG
+    CALL NFIND.BAT "Move Extended with Length too long" $(ARTIFACTS)\T0412.LOG
+    CALL NFIND.BAT "Move Extended Base+Length too large" $(ARTIFACTS)\T0412.LOG
+    CALL NFIND.BAT "Move Extended from Invalid Handle" $(ARTIFACTS)\T0412.LOG
+    CALL NFIND.BAT "Move Extended overflowing end of Conventional" $(ARTIFACTS)\T0412.LOG
     CALL NORAMDRV.BAT $(ARTIFACTS)\T0412.LOG
     CALL RAMTEST.BAT $(ARTIFACTS)\T0412.LOG
     FIND "RAMDrive round trip completed" $(ARTIFACTS)\T0412.LOG > NUL
