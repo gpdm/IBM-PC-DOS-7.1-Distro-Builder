@@ -22,9 +22,7 @@ partition: prep t02xx .SYMBOLIC
     @echo STARTED>A:\PART.TAG
     @echo [t0211] FDISK + FORMAT C: + SYS C:  >> $(TESTLOG)
     @echo FDISK  >> $(ARTIFACTS)\T0211.LOG
-# Use AUTOTYPE; fall back to FDISK.SCR if needed.
-    FDISK >> $(ARTIFACTS)\T0211.LOG
-#   FDISK < A:\HARNESS\FDISK.SCR >> $(ARTIFACTS)\T0211.LOG
+    FDISK < A:\HARNESS\FDISK.SCR >> $(ARTIFACTS)\T0211.LOG
 
 rebooted: .SYMBOLIC
     @echo REBOOTED>A:\PART.OK
