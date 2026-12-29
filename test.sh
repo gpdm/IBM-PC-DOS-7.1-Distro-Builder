@@ -157,6 +157,7 @@ prepare_hdd_images () {
   verify_hdd_image "$IMAGE_DIR/t0201_HD_FORMAT_TARGET.img" 260,16,63 none
   verify_hdd_image "$IMAGE_DIR/t0211_HD_SYS_TARGET.img" 260,16,63 none
   verify_hdd_image "$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img" 1023,32,63 none
+  verify_hdd_image "$IMAGE_DIR/t0302_HD_FORMAT32_TARGET.img" 1023,32,63 none
   verify_hdd_image "$IMAGE_DIR/FAT16.IMG" 260,16,63 16
   verify_hdd_image "$IMAGE_DIR/FAT32.IMG" 1023,32,63 32
   verify_hdd_image "$IMAGE_DIR/HARNESS.IMG" 260,16,63 16
@@ -222,7 +223,8 @@ prepare_images () {
 
   for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
                   t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS \
-                  t03xx_HDD_FAT32/t0301_FORMAT32 t03xx_HDD_FAT32/t0311_SYS \
+                  t03xx_HDD_FAT32/t0301_FORMAT32 t03xx_HDD_FAT32/t0302_FORMAT32_SYS \
+                  t03xx_HDD_FAT32/t0311_SYS \
                   t03xx_HDD_FAT32/t0321_FORMAT32_SYS; do
     case "$scenario" in
       t01xx_FLOPPY/t0101_FORMAT) name=t0101_FLOPPY_FORMAT_BOOT.img ;;
@@ -230,6 +232,7 @@ prepare_images () {
       t02xx_HDD_FAT16/t0201_FORMAT) name=t0201_HD_FORMAT_BOOT.img ;;
       t02xx_HDD_FAT16/t0211_SYS)    name=t0211_HD_SYS_BOOT.img ;;
       t03xx_HDD_FAT32/t0301_FORMAT32) name=t0301_HD_FORMAT32_BOOT.img ;;
+      t03xx_HDD_FAT32/t0302_FORMAT32_SYS) name=t0302_HD_FORMAT32_BOOT.img ;;
       t03xx_HDD_FAT32/t0311_SYS) name=t0311_HD_SYS_BOOT.img ;;
       t03xx_HDD_FAT32/t0321_FORMAT32_SYS) name=t0321_HD_FORMAT32_SYS_BOOT.img ;;
     esac
@@ -395,12 +398,12 @@ run_hdd_test () {
 # Function: run_fat32_format
 # Partition a blank disk using FDISK32, reboot, format, and validate FAT32.
 run_fat32_format () {
-  local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0301_FORMAT32"
-  local boot="$IMAGE_DIR/t0301_HD_FORMAT32_BOOT.img"
-  local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/$2"
+  local boot="$IMAGE_DIR/${id}_HD_FORMAT32_BOOT.img"
+  local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img"
   local type signature active
 
-  run_guest t0301 "$boot" "$scenario/t0301_dosbox.conf"
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
   check_marker "$boot" PART.OK REBOOTED
 
   type="$(od -An -tx1 -j 450 -N 1 "$disk" | tr -d '[:space:]')"
@@ -413,12 +416,24 @@ run_fat32_format () {
   [ "$signature" = 55aa ] || die 'FDISK32 did not create a valid MBR'
   echo "FDISK32 partition type: $type, active flag: $active" | tee -a "$TEST_LOG"
 
+  if [ "$id" = t0302 ]; then
+    # The first FORMAT32 must operate on an unformatted partition.
+    printf 'drive t: file="%s" partition=1\n' "$disk" > "$TEST_DIR/mtoolsrc"
+    if MTOOLSRC="$TEST_DIR/mtoolsrc" mdir t: > /dev/null 2>&1; then
+      die "FAT32 target already formatted: ${disk##*/}"
+    fi
+    echo "Unformatted target verified: ${disk##*/}" | tee -a "$TEST_LOG"
+  fi
+
   printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
   mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
-  run_guest t0301 "$boot" "$scenario/t0301_dosbox.conf"
-  check_guest_pass "$boot" t0301
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
-  echo '[t0301] PASSED' | tee -a "$TEST_LOG"
+  if [ "$id" = t0302 ]; then
+    verify_system_files "$disk" hd
+  fi
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_fat32_sys
@@ -514,11 +529,14 @@ run_tests () {
     t0201_HD_FORMAT_TARGET.img t0221_dosbox.conf
   run_hdd_boot t0222 t02xx_HDD_FAT16/t0222_BOOT_SYS \
     t0211_HD_SYS_TARGET.img t0222_dosbox.conf
-  run_fat32_format
+  run_fat32_format t0301 t0301_FORMAT32
+  run_fat32_format t0302 t0302_FORMAT32_SYS
   run_fat32_sys
   run_fat32_format_sys
   run_hdd_boot t0331 t03xx_HDD_FAT32/t0331_BOOT \
     t0301_HD_FORMAT32_TARGET.img t0331_dosbox.conf
+  run_hdd_boot t0332 t03xx_HDD_FAT32/t0332_BOOT \
+    t0302_HD_FORMAT32_TARGET.img t0332_dosbox.conf
   echo 'Initial test scenarios passed.' | tee -a "$TEST_LOG"
 }
 
