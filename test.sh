@@ -214,6 +214,27 @@ prepare_boot_payload () {
   mattrib -i "$IMAGE_DIR/t0001_BOOT.img" +h +s +r ::IBMBIO.COM ::IBMDOS.COM
 }
 
+# Function: copy_startup_files
+# Copy scenario-specific startup files when present, otherwise the common files.
+# Reused volumes require explicit overwrite, as before.
+copy_startup_files () {
+  local scenario="$1" img="$2" overwrite="${3:-no}"
+  local file dir
+
+  for file in CONFIG.SYS AUTOEXEC.BAT; do
+    dir="$scenario"
+    [ -f "$dir/$file" ] || dir="$HARNESS_DIR/DISTFILES"
+    [ -f "$dir/$file" ] || die "missing startup file: $file (${scenario##*/})"
+    if [ "$overwrite" = yes ]; then
+      mcopy -o -i "$img" "$dir/$file" "::$file" ||
+        die "cannot copy startup file: $file (${scenario##*/})"
+    else
+      copy_payload "$dir" "$img" "$file" ||
+        die "startup file does not fit: $file (${scenario##*/})"
+    fi
+  done
+}
+
 # Function: prepare_images
 # Create test images directly in their final directory.
 prepare_images () {
@@ -226,8 +247,6 @@ prepare_images () {
 
   echo "Preparing boot payload..."
   prepare_boot_payload
-  copy_payload "$HARNESS_DIR/DISTFILES" "$IMAGE_DIR/t0001_BOOT.img" AUTOEXEC.BAT ||
-    die 'common AUTOEXEC.BAT does not fit'
 
   for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
                   t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS \
@@ -246,11 +265,13 @@ prepare_images () {
     esac
 
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
-    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" CONFIG.SYS TEST.MK TEST.BAT ||
+    copy_startup_files "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name"
+    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" TEST.MK TEST.BAT ||
       die "scenario files do not fit: $scenario"
   done
 
-  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" CONFIG.SYS TEST.MK TEST.BAT ||
+  copy_startup_files "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img"
+  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" TEST.MK TEST.BAT ||
     die 'baseline boot files do not fit'
 }
 
@@ -377,9 +398,8 @@ run_floppy_boot () {
   verify_system_files "$img" floppy
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${img##*/}"
-  copy_payload "$HARNESS_DIR/DISTFILES" "$img" AUTOEXEC.BAT ||
-    die "common AUTOEXEC.BAT does not fit: $id"
-  copy_payload "$scenario" "$img" CONFIG.SYS TEST.MK TEST.BAT ||
+  copy_startup_files "$scenario" "$img"
+  copy_payload "$scenario" "$img" TEST.MK TEST.BAT ||
     die "boot-check startup files do not fit: ${img##*/}"
   run_guest "$id" "$img" "$scenario/$conf"
   check_guest_pass "$img" "$id"
@@ -500,9 +520,8 @@ run_hdd_boot () {
 
   copy_payload "$BOOT_PAYLOAD" "$volume" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${disk##*/}"
-  copy_payload "$HARNESS_DIR/DISTFILES" "$volume" AUTOEXEC.BAT ||
-    die "common AUTOEXEC.BAT does not fit: $id"
-  copy_payload "$scenario" "$volume" CONFIG.SYS TEST.MK TEST.BAT ||
+  copy_startup_files "$scenario" "$volume"
+  copy_payload "$scenario" "$volume" TEST.MK TEST.BAT ||
     die "boot-check startup files do not fit: ${disk##*/}"
 
   run_guest "$id" "$volume" "$scenario/$conf"
@@ -592,7 +611,8 @@ run_memory_test () {
       mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
     fi
   done
-  mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
+  copy_startup_files "$scenario" "$volume" yes
+  mcopy -o -i "$volume" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
     die "memory test startup files do not fit: $id"
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
   check_guest_pass "$volume" "$id"
@@ -632,7 +652,8 @@ run_setver_test () {
     fi
   done
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
-  mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
+  copy_startup_files "$scenario" "$volume" yes
+  mcopy -o -i "$volume" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
     die 'SETVER test startup files do not fit'
 
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
