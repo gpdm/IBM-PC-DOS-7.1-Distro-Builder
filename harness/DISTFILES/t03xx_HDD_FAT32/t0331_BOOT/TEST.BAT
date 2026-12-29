@@ -1,0 +1,4 @@
+@ECHO OFF
+C:
+CD \
+WMAKE -f C:\TEST.MK test

@@ -4,22 +4,30 @@ ARTIFACTS = $(LOGS)\ARTIFACT
 TESTLOG = $(LOGS)\TEST.LOG
 
 all: test .SYMBOLIC
-test: prep t02xx t0211 .SYMBOLIC
+test: prep formatprep t02xx t0211 .SYMBOLIC
 
 prep: .SYMBOLIC
     @if not exist A:\LOGS\NUL mkdir A:\LOGS
     @if not exist $(LOGS)\NUL mkdir $(LOGS)
     @if not exist $(ARTIFACTS)\NUL mkdir $(ARTIFACTS)
 
+formatprep: .SYMBOLIC
+# The host already collected the partition phase summary.
+    @if exist $(TESTLOG) del $(TESTLOG)
+
 t02xx: .SYMBOLIC
     @echo [t02xx] HDD_FAT16: FAT16 hard disk partitioning and system transfer  >> $(TESTLOG)
 
 partition: prep t02xx .SYMBOLIC
+    @echo STARTED>A:\PART.TAG
     @echo [t0211] FDISK + FORMAT C: + SYS C:  >> $(TESTLOG)
     @echo FDISK  >> $(ARTIFACTS)\T0211.LOG
 # Use AUTOTYPE; fall back to FDISK.SCR if needed.
     FDISK >> $(ARTIFACTS)\T0211.LOG
 #   FDISK < A:\HARNESS\FDISK.SCR >> $(ARTIFACTS)\T0211.LOG
+
+rebooted: .SYMBOLIC
+    @echo REBOOTED>A:\PART.OK
 
 t0211: .SYMBOLIC
     @echo [t0211] FDISK + FORMAT C: + SYS C:  >> $(TESTLOG)

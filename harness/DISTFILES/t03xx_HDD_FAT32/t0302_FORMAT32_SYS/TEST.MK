@@ -4,20 +4,28 @@ ARTIFACTS = $(LOGS)\ARTIFACT
 TESTLOG = $(LOGS)\TEST.LOG
 
 all: test .SYMBOLIC
-test: prep t03xx t0302 .SYMBOLIC
+test: prep formatprep t03xx t0302 .SYMBOLIC
 
 prep: .SYMBOLIC
     @if not exist A:\LOGS\NUL mkdir A:\LOGS
     @if not exist $(LOGS)\NUL mkdir $(LOGS)
     @if not exist $(ARTIFACTS)\NUL mkdir $(ARTIFACTS)
 
+formatprep: .SYMBOLIC
+# The host already collected the partition phase summary.
+    @if exist $(TESTLOG) del $(TESTLOG)
+
 t03xx: .SYMBOLIC
     @echo [t03xx] HDD_FAT32: FAT32 hard disk partitioning and system transfer  >> $(TESTLOG)
 
 partition: prep t03xx .SYMBOLIC
+    @echo STARTED>A:\PART.TAG
     @echo [t0302] FDISK32 + FORMAT32 C: /Q /S (Single Format)  >> $(TESTLOG)
     @echo FDISK32 1 /PRI:1000  >> $(ARTIFACTS)\T0302.LOG
     FDISK32 1 /PRI:1000 >> $(ARTIFACTS)\T0302.LOG
+
+rebooted: .SYMBOLIC
+    @echo REBOOTED>A:\PART.OK
 
 t0302: .SYMBOLIC
     @echo [t0302] FDISK32 + FORMAT32 C: /Q /S (Single Format)  >> $(TESTLOG)

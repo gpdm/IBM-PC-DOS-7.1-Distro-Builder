@@ -4,7 +4,7 @@ CD \
 IF EXIST A:\RUNFMT.TAG GOTO FORMAT
 IF EXIST A:\PART.TAG GOTO PARTDONE
 ECHO STARTED>A:\PART.TAG
-WMAKE -f A:\TEST.MK partition
+CALL TEST.BAT partition
 IF ERRORLEVEL 1 GOTO PARTFAIL
 REM Reboot after FDISK32 before the format phase.
 SHUTDOWN /R
@@ -18,7 +18,7 @@ GOTO ASK
 :FORMAT
 REM The host already collected the partition phase summary.
 IF EXIST A:\LOGS\TEST\TEST.LOG DEL A:\LOGS\TEST\TEST.LOG
-WMAKE -f A:\TEST.MK test
+CALL TEST.BAT
 :ASK
 CHOICE /C:YN /TY,5 Test executed, shutdown now?
 IF ERRORLEVEL 2 GOTO END

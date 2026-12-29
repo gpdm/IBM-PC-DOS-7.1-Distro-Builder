@@ -24,9 +24,9 @@
 #   STAGE_DIR, OUTPUT_DIR, ARCHIVE_MANIFEST_FILE
 #
 # Library-managed variables:
-#   UPX, PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
+#   UPX, DIFF (when diff is requested), PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.4"
+BUILD_LIB_COMMON__VER="0.3.5"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -139,7 +139,7 @@ parse_args () {
 # Parameters:
 # - $@: Additional required utilities
 check_tools () {
-  local tool
+  local tool executable version
   local deps=(
     curl unzip dd mktemp awk wc tr cp
     mformat mcopy mdir mmd shasum tee find
@@ -159,7 +159,19 @@ check_tools () {
   fi
 
   for tool in "${deps[@]}"; do
-    command -v "$tool" >/dev/null || die "required tool missing: $tool"
+    if [ "$tool" = diff ]; then
+      DIFF=""
+      while IFS= read -r executable; do
+        if version=$("$executable" --version 2>/dev/null) &&
+           [[ "$version" == *"GNU diffutils"* ]]; then
+          DIFF="$executable"
+          break
+        fi
+      done < <(type -aP diff)
+      [ -n "$DIFF" ] || die 'required tool missing: GNU diff (diffutils)'
+    else
+      command -v "$tool" >/dev/null || die "required tool missing: $tool"
+    fi
   done
 }
 

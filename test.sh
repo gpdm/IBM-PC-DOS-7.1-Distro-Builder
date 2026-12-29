@@ -228,6 +228,8 @@ prepare_images () {
 
   echo "Preparing boot payload..."
   prepare_boot_payload
+  copy_payload "$HARNESS_DIR/DISTFILES" "$IMAGE_DIR/t0001_BOOT.img" AUTOEXEC.BAT ||
+    die 'common AUTOEXEC.BAT does not fit'
 
   for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
                   t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS \
@@ -246,11 +248,11 @@ prepare_images () {
     esac
 
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
-    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
+    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" CONFIG.SYS TEST.MK TEST.BAT ||
       die "scenario files do not fit: $scenario"
   done
 
-  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
+  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" CONFIG.SYS TEST.MK TEST.BAT ||
     die 'baseline boot files do not fit'
 }
 
@@ -377,7 +379,9 @@ run_floppy_boot () {
   verify_system_files "$img" floppy
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${img##*/}"
-  copy_payload "$scenario" "$img" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
+  copy_payload "$HARNESS_DIR/DISTFILES" "$img" AUTOEXEC.BAT ||
+    die "common AUTOEXEC.BAT does not fit: $id"
+  copy_payload "$scenario" "$img" CONFIG.SYS TEST.MK TEST.BAT ||
     die "boot-check startup files do not fit: ${img##*/}"
   run_guest "$id" "$img" "$scenario/$conf"
   check_guest_pass "$img" "$id"
@@ -498,7 +502,9 @@ run_hdd_boot () {
 
   copy_payload "$BOOT_PAYLOAD" "$volume" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${disk##*/}"
-  copy_payload "$scenario" "$volume" CONFIG.SYS AUTOEXEC.BAT TEST.MK ||
+  copy_payload "$HARNESS_DIR/DISTFILES" "$volume" AUTOEXEC.BAT ||
+    die "common AUTOEXEC.BAT does not fit: $id"
+  copy_payload "$scenario" "$volume" CONFIG.SYS TEST.MK TEST.BAT ||
     die "boot-check startup files do not fit: ${disk##*/}"
 
   run_guest "$id" "$volume" "$scenario/$conf"
@@ -586,7 +592,7 @@ verify_ramdrive_readback () {
   mkdir -p "$readback/restored"
   mcopy -s -i "$volume" '::RESTORED/*' "$readback/restored/" ||
     die "cannot read restored DOS files: $id"
-  diff -r --ignore-file-name-case "$READBACK_DIR/memory-original" "$readback/restored" ||
+  "$DIFF" -r --ignore-file-name-case "$READBACK_DIR/memory-original" "$readback/restored" ||
     die "RAMDrive restored data differs: $id"
   echo "RAMDrive binary readback verified: $id" | tee -a "$TEST_LOG"
 }
@@ -602,7 +608,7 @@ run_memory_test () {
       mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
     fi
   done
-  mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$scenario/AUTOEXEC.BAT" "$scenario/TEST.MK" :: ||
+  mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
     die "memory test startup files do not fit: $id"
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
   check_guest_pass "$volume" "$id"
@@ -624,6 +630,36 @@ run_memory_tests () {
   run_memory_test t0422 t0422_HIMEM_EMM386_HIGH HIGH no yes
   run_memory_test t0431 t0431_HIMEM_EMM386_RAMDRIVE_LOW LOW yes yes
   run_memory_test t0432 t0432_HIMEM_EMM386_RAMDRIVE_HIGH HIGH yes yes
+}
+
+# Function: run_setver_test
+# Reuse a copy of the verified FAT16 FORMAT /S HDD without modifying it.
+run_setver_test () {
+  local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
+  local disk="$IMAGE_DIR/t0501_SETVER.img" volume file
+
+  cp "$IMAGE_DIR/t0201_HD_FORMAT_TARGET.img" "$disk" ||
+    die 'cannot create SETVER test HDD'
+  volume="$(memory_volume "$disk")"
+  if mdir -i "$volume" ::/LOGS/TEST > /dev/null 2>&1; then
+    mdeltree -i "$volume" ::/LOGS/TEST || die 'cannot remove previous SETVER test log'
+  fi
+  if ! mdir -i "$volume" ::/DOS > /dev/null 2>&1; then
+    mmd -i "$volume" ::DOS || die 'cannot create C:\DOS on SETVER test HDD'
+  fi
+  for file in SETVER.EXE MEM.EXE; do
+    [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing SETVER test DOS file: $file"
+    mcopy -o -i "$volume" "$DOS_PAYLOAD_DIR/$file" "::DOS/$file" ||
+      die "cannot copy SETVER test tool: $file"
+  done
+  mcopy -o -i "$volume" "$BOOT_PAYLOAD/HARNESS/ROUTPUT.COM" ::HARNESS/ROUTPUT.COM ||
+    die 'cannot copy SETVER output capture tool'
+  mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
+    die 'SETVER test startup files do not fit'
+
+  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$volume" "$id"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_tests
@@ -666,6 +702,7 @@ run_tests () {
   run_hdd_boot t0332 t03xx_HDD_FAT32/t0332_BOOT \
     t0302_HD_FORMAT32_TARGET.img t0332_dosbox.conf
   run_memory_tests
+  run_setver_test
   echo 'Test scenarios passed.' | tee -a "$TEST_LOG"
 }
 
