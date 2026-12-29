@@ -649,8 +649,6 @@ run_setver_test () {
     fi
   done
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
-  mcopy -o -i "$volume" "$BOOT_PAYLOAD/HARNESS/ROUTPUT.COM" ::HARNESS/ROUTPUT.COM ||
-    die 'cannot copy SETVER output capture tool'
   mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
     die 'SETVER test startup files do not fit'
 
