@@ -171,6 +171,7 @@ prepare_boot_payload () {
 
   PAYLOAD_FILES=()
   SUPPORT_FILES=()
+  MEMORY_FILES=()
 
   for row in "${FILE_ROWS[@]}"; do
     IFS='|' read -r file component member targets upx <<< "$row"
@@ -184,13 +185,20 @@ prepare_boot_payload () {
       cp "$HARNESS_DIR/test/asserters/${file##*/}" "$BOOT_PAYLOAD/$file"
     elif [ "$file" = HARNESS/FDISK.SCR ]; then
       cp "$HARNESS_DIR/test/helpers/FDISK.SCR" "$BOOT_PAYLOAD/$file"
+    elif [ "$file" = HARNESS/RAMTEST.BAT ] || [ "$file" = HARNESS/MEMTEST.BAT ]; then
+      cp "$HARNESS_DIR/test/helpers/${file##*/}" "$BOOT_PAYLOAD/$file"
     else
       [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
       cp "$DOS_PAYLOAD_DIR/$file" "$BOOT_PAYLOAD/$file"
     fi
-    PAYLOAD_FILES+=("$file")
+    if targets_match "$targets" boot support; then
+      PAYLOAD_FILES+=("$file")
+    fi
     if targets_match "$targets" support; then
       SUPPORT_FILES+=("$file")
+    fi
+    if targets_match "$targets" memory; then
+      MEMORY_FILES+=("$file")
     fi
   done
 
@@ -498,6 +506,126 @@ run_hdd_boot () {
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
+
+# Function: memory_volume
+# Resolve the active FAT16 boot partition of the existing HDD image.
+memory_volume () {
+  local disk="$1" active a b c d offset
+  active="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
+  [ "$active" = 80 ] || die "memory test HDD is not bootable: ${disk##*/}"
+  read -r a b c d <<< "$(od -An -tu1 -j 454 -N 4 "$disk")"
+  offset=$(((a + (b << 8) + (c << 16) + (d << 24)) * 512))
+  [ "$offset" -gt 0 ] || die "invalid partition offset: ${disk##*/}"
+  printf '%s@@%s\n' "$disk" "$offset"
+}
+
+# Function: prepare_memory_hdd
+# Reuse the FAT16 system HDD already verified by t0222.
+# Its support tools are present; add the memory tools and actual DOS payload once.
+prepare_memory_hdd () {
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume file
+  volume="$(memory_volume "$disk")"
+  for file in HIMEM.SYS EMM386.EXE RAMDRIVE.SYS MEM.EXE XCOPY.EXE BACKUP.COM RESTORE.COM DELTREE.EXE; do
+    [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing memory test DOS file: $file"
+  done
+  for file in "${MEMORY_FILES[@]}"; do
+    mcopy -o -i "$volume" "$BOOT_PAYLOAD/$file" "::$file" ||
+      die "cannot copy memory test tool: $file"
+  done
+  mmd -i "$volume" ::DOS || die 'cannot create C:\DOS on memory test HDD'
+  mcopy -s -i "$volume" "$DOS_PAYLOAD_DIR"/* ::DOS/ ||
+    die 'cannot copy DOS payload onto memory test HDD'
+  mkdir -p "$READBACK_DIR/memory-original"
+  mcopy -s -i "$volume" '::DOS/*' "$READBACK_DIR/memory-original/" ||
+    die 'cannot read original DOS files'
+}
+
+# Function: verify_xms_test
+# Microsoft's TEST.EXE reports errors in its text but always exits with 0.
+# DOS=HIGH legitimately owns the HMA, so only error 91 is expected there.
+verify_xms_test () {
+  local id="$1" mode="$2" emm="$3" log="$ARTIFACT_DIR/$(printf '%s.LOG' "$1" | tr '[:lower:]' '[:upper:]')"
+  local clean="$READBACK_DIR/$id-XMS.LOG"
+  [ -s "$log" ] || die "missing XMS test artifact: $id"
+  tr -d '\r' < "$log" > "$clean"
+  grep -Fq 'Extended Memory Manager Found' "$clean" || die "XMS not installed: $id"
+  grep -Eq '^[[:space:]]*[1-9][0-9]* Kb Free Found and Allocated' "$clean" || die "no XMS memory allocated: $id"
+  grep -Eq '^[[:space:]]*[1-9][0-9]* handle\(s\) allocated' "$clean" || die "no XMS handles allocated: $id"
+  grep -Fq 'Checking Handle ' "$clean" || die "XMS data verification did not run: $id"
+  grep -Fq 'Try Moves from Wrap Area' "$clean" || die "XMS boundary checks did not run: $id"
+  grep -Fq 'XMM Test Completed' "$clean" || die "XMS test did not finish: $id"
+  if [ "$emm" = yes ]; then
+    grep -Eq '^[[:space:]]*EMM386[[:space:]]' "$clean" ||
+      die "EMM386 not resident: $id"
+    grep -Eq 'Largest free upper memory block[[:space:]]+[1-9][0-9,]*' "$clean" ||
+      die "no upper memory available: $id"
+  else
+    if grep -Eq '^[[:space:]]*EMM386[[:space:]]' "$clean"; then
+      die "unexpected EMM386 resident: $id"
+    fi
+  fi
+  if [ "$mode" = HIGH ]; then
+    grep -Eiq '^Could not Get HMA, Error Code[[:space:]]+(ff)?91[[:space:]]*$' "$clean" ||
+      die "XMS test did not confirm HMA is occupied: $id"
+    if grep -Ei 'Error Code|Comparison Failed|Unexpected success' "$clean" |
+       grep -Eiv '^Could not Get HMA, Error Code[[:space:]]+(ff)?91[[:space:]]*$'; then
+      die "unexpected Microsoft XMS test failure: $id"
+    fi
+  else
+    grep -Fq 'Got HMA with Request of' "$clean" || die "free HMA not available: $id"
+    if grep -Ei 'Error Code|Comparison Failed|Unexpected success' "$clean"; then
+      die "unexpected Microsoft XMS test failure: $id"
+    fi
+  fi
+}
+
+# Function: verify_ramdrive_readback
+# Check the complete tree, not merely file counts or a backup exit code.
+verify_ramdrive_readback () {
+  local id="$1" volume="$2" readback="$READBACK_DIR/$1"
+  mkdir -p "$readback/restored"
+  mcopy -s -i "$volume" '::RESTORED/*' "$readback/restored/" ||
+    die "cannot read restored DOS files: $id"
+  diff -r "$READBACK_DIR/memory-original" "$readback/restored" ||
+    die "RAMDrive restored data differs: $id"
+  echo "RAMDrive binary readback verified: $id" | tee -a "$TEST_LOG"
+}
+
+# Function: run_memory_test
+# Reboot the same FAT16 HDD with fresh startup files and guest test artifacts.
+run_memory_test () {
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t04xx_MEMORY/$2"
+  local mode="$3" ram="$4" emm="$5" disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir
+  volume="$(memory_volume "$disk")"
+  for dir in LOGS/TEST BACKUP RESTORED; do
+    if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
+      mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
+    fi
+  done
+  mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$scenario/AUTOEXEC.BAT" "$scenario/TEST.MK" :: ||
+    die "memory test startup files do not fit: $id"
+  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$volume" "$id"
+  verify_xms_test "$id" "$mode" "$emm"
+  if [ "$ram" = yes ]; then
+    verify_ramdrive_readback "$id" "$volume"
+  fi
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
+}
+
+# Function: run_memory_tests
+run_memory_tests () {
+  prepare_memory_hdd
+  run_memory_test t0401 t0401_HIMEM_LOW LOW no no
+  run_memory_test t0402 t0402_HIMEM_HIGH HIGH no no
+  run_memory_test t0411 t0411_HIMEM_RAMDRIVE_LOW LOW yes no
+  run_memory_test t0412 t0412_HIMEM_RAMDRIVE_HIGH HIGH yes no
+  run_memory_test t0421 t0421_HIMEM_EMM386_LOW LOW no yes
+  run_memory_test t0422 t0422_HIMEM_EMM386_HIGH HIGH no yes
+  run_memory_test t0431 t0431_HIMEM_EMM386_RAMDRIVE_LOW LOW yes yes
+  run_memory_test t0432 t0432_HIMEM_EMM386_RAMDRIVE_HIGH HIGH yes yes
+}
+
 # Function: run_tests
 # Execute the test groups in the order defined by harness/test/TEST.MK.
 run_tests () {
@@ -537,7 +665,8 @@ run_tests () {
     t0301_HD_FORMAT32_TARGET.img t0331_dosbox.conf
   run_hdd_boot t0332 t03xx_HDD_FAT32/t0332_BOOT \
     t0302_HD_FORMAT32_TARGET.img t0332_dosbox.conf
-  echo 'Initial test scenarios passed.' | tee -a "$TEST_LOG"
+  run_memory_tests
+  echo 'Test scenarios passed.' | tee -a "$TEST_LOG"
 }
 
 # -----------------------
@@ -545,7 +674,7 @@ run_tests () {
 # -----------------------
 
 parse_args "$@"
-check_tools 7zz od mattrib mtype mlabel cmp sed grep tail "$DOSBOX_BIN"
+check_tools 7zz od mattrib mtype mlabel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
 
 case "$TEST_TIMEOUT" in
   ''|*[!0-9]*|0*) die 'TEST_TIMEOUT must be a positive number of seconds' ;;
@@ -567,7 +696,7 @@ rm -f "$LOG_DIR/TEST.JUNIT.XML"
 # -----------------------
 
 load_sources
-load_files boot support
+load_files boot support memory
 fetch_sources
 prepare_images
 
