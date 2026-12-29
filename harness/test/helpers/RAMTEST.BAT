@@ -1,67 +1,82 @@
 @ECHO OFF
 REM Usage: RAMTEST logfile
 REM Work only on the RAMDrive, never on the boot HDD.
+ECHO Locating RAMDrive
 C:
 CD \
 FINDDISK +RAMDRIVE >> %1
 IF ERRORLEVEL 27 GOTO FAIL
 IF NOT ERRORLEVEL 4 GOTO FAIL
 CD \
+ECHO Checking that RAMDrive and HDD work directories are empty
 IF EXIST \DOS\NUL GOTO FAIL
 IF EXIST \*.* GOTO FAIL
 IF EXIST C:\BACKUP\NUL GOTO FAIL
 IF EXIST C:\RESTORED\NUL GOTO FAIL
 
+ECHO Creating RAMDrive DOS directory
 MD \DOS
 IF NOT EXIST \DOS\NUL GOTO FAIL
+ECHO Copying DOS payload to RAMDrive
 XCOPY C:\DOS\*.* \DOS\ /S /E /V >> %1
 IF ERRORLEVEL 1 GOTO FAIL
+ECHO RAMDrive copy completed
 ECHO RAMDrive copy completed >> %1
 
 FINDDISK +RAMDRIVE >> %1
 IF ERRORLEVEL 27 GOTO FAIL
 IF NOT ERRORLEVEL 4 GOTO FAIL
 CD \
+ECHO Backing up RAMDrive to C:
 BACKUP.COM \*.* C: /S >> %1
 IF ERRORLEVEL 1 GOTO FAIL
 IF NOT EXIST C:\BACKUP\BACKUP.001 GOTO FAIL
 IF NOT EXIST C:\BACKUP\CONTROL.001 GOTO FAIL
+ECHO Backup completed
 ECHO Backup completed >> %1
 
 FINDDISK +RAMDRIVE >> %1
 IF ERRORLEVEL 27 GOTO FAIL
 IF NOT ERRORLEVEL 4 GOTO FAIL
 CD \
+ECHO Deleting RAMDrive payload
 DELTREE /Y \DOS >> %1
 IF ERRORLEVEL 1 GOTO FAIL
 IF EXIST \DOS\NUL GOTO FAIL
 IF EXIST \*.* GOTO FAIL
+ECHO RAMDrive contents deleted
 ECHO RAMDrive contents deleted >> %1
 
 FINDDISK +RAMDRIVE >> %1
 IF ERRORLEVEL 27 GOTO FAIL
 IF NOT ERRORLEVEL 4 GOTO FAIL
 CD \
+ECHO Restoring RAMDrive payload
 RESTORE.COM C: \*.* /S >> %1
 IF ERRORLEVEL 1 GOTO FAIL
 IF NOT EXIST \DOS\NUL GOTO FAIL
+ECHO Restore completed
 ECHO Restore completed >> %1
 
+ECHO Preparing HDD readback directory
 MD C:\RESTORED
 IF NOT EXIST C:\RESTORED\NUL GOTO FAIL
 FINDDISK +RAMDRIVE >> %1
 IF ERRORLEVEL 27 GOTO FAIL
 IF NOT ERRORLEVEL 4 GOTO FAIL
 CD \
+ECHO Copying restored payload to HDD for binary comparison
 XCOPY \DOS\*.* C:\RESTORED\ /S /E /V >> %1
 IF ERRORLEVEL 1 GOTO FAIL
 C:
 CD \
+ECHO RAMDrive round trip completed
 ECHO RAMDrive round trip completed >> %1
 GOTO END
 
 :FAIL
 C:
 CD \
+ECHO RAMDrive round trip FAILED
 ECHO RAMDrive round trip FAILED >> %1
 :END

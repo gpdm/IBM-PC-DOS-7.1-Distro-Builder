@@ -636,25 +636,21 @@ run_memory_tests () {
 }
 
 # Function: run_setver_test
-# Reuse a copy of the verified FAT16 FORMAT /S HDD without modifying it.
+# Reuse the FAT16 system HDD prepared by the memory tests.
 run_setver_test () {
   local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
-  local disk="$IMAGE_DIR/t0501_SETVER.img" volume file
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir
 
-  cp "$IMAGE_DIR/t0201_HD_FORMAT_TARGET.img" "$disk" ||
-    die 'cannot create SETVER test HDD'
   volume="$(memory_volume "$disk")"
-  if mdir -i "$volume" ::/LOGS/TEST > /dev/null 2>&1; then
-    mdeltree -i "$volume" ::/LOGS/TEST || die 'cannot remove previous SETVER test log'
-  fi
-  if ! mdir -i "$volume" ::/DOS > /dev/null 2>&1; then
-    mmd -i "$volume" ::DOS || die 'cannot create C:\DOS on SETVER test HDD'
-  fi
-  for file in SETVER.EXE MEM.EXE; do
-    [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing SETVER test DOS file: $file"
-    mcopy -o -i "$volume" "$DOS_PAYLOAD_DIR/$file" "::DOS/$file" ||
-      die "cannot copy SETVER test tool: $file"
+  for dir in LOGS/TEST BACKUP RESTORED; do
+    if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
+      echo "Removing previous test artifact: $dir"
+      mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
+        die "cannot clear previous test artifact attributes: $dir"
+      mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
+    fi
   done
+  [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
   mcopy -o -i "$volume" "$BOOT_PAYLOAD/HARNESS/ROUTPUT.COM" ::HARNESS/ROUTPUT.COM ||
     die 'cannot copy SETVER output capture tool'
   mcopy -o -i "$volume" "$scenario/CONFIG.SYS" "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
