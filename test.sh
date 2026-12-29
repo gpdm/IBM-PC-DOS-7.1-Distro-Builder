@@ -605,6 +605,9 @@ run_memory_test () {
   volume="$(memory_volume "$disk")"
   for dir in LOGS/TEST BACKUP RESTORED; do
     if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
+      echo "Removing previous test artifact: $dir"
+      mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
+        die "cannot clear previous test artifact attributes: $dir"
       mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
     fi
   done
