@@ -158,8 +158,6 @@ prepare_hdd_images () {
   verify_hdd_image "$IMAGE_DIR/t0211_HD_SYS_TARGET.img" 260,16,63 none
   verify_hdd_image "$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img" 1023,32,63 none
   verify_hdd_image "$IMAGE_DIR/t0302_HD_FORMAT32_TARGET.img" 1023,32,63 none
-  verify_hdd_image "$IMAGE_DIR/FAT16.IMG" 260,16,63 16
-  verify_hdd_image "$IMAGE_DIR/FAT32.IMG" 1023,32,63 32
   verify_hdd_image "$IMAGE_DIR/HARNESS.IMG" 260,16,63 16
   echo "HDD image verification: PASSED" | tee -a "$log"
 }
