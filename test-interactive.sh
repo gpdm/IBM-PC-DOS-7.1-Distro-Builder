@@ -55,7 +55,7 @@ for conf in "$HARNESS_DIR"/DISTFILES/t??xx_*/"${id}"_*/"${id}"_dosbox*.conf; do
   echo "Loading $id in DOSBox-X ..."
   echo "Use F5 or F8 during boot to bypass or step through the guest startup."
   cd "$IMAGE_DIR"
-  exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf"
+  exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" -set "cpu turbo=false" -set "cpu turbo stop on key=false" -set "cycles=10000"
 done
 
 echo "ERROR: unknown test case: $id" >&2
