@@ -183,7 +183,7 @@ prepare_boot_payload () {
       cp "$HARNESS_DIR/test/asserters/${file##*/}" "$BOOT_PAYLOAD/$file"
     elif [ "$file" = HARNESS/FDISK.SCR ]; then
       cp "$HARNESS_DIR/test/helpers/FDISK.SCR" "$BOOT_PAYLOAD/$file"
-    elif [ "$file" = HARNESS/RAMTEST.BAT ] || [ "$file" = HARNESS/MEMTEST.BAT ]; then
+    elif [ "$file" = HARNESS/RAMTEST.BAT ]; then
       cp "$HARNESS_DIR/test/helpers/${file##*/}" "$BOOT_PAYLOAD/$file"
     else
       [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
@@ -545,39 +545,22 @@ prepare_memory_hdd () {
 }
 
 # Function: verify_xms_test
-# Microsoft's TEST.EXE reports errors in its text but always exits with 0.
-# DOS=HIGH legitimately owns the HMA, so only error 91 is expected there.
+# TEST.MK asserts the fixed text in the guest. DOS FIND cannot match numerical
+# fields or the exact HMA error exception with regular expressions.
 verify_xms_test () {
   local id="$1" mode="$2" emm="$3" log="$ARTIFACT_DIR/$(printf '%s.LOG' "$1" | tr '[:lower:]' '[:upper:]')"
-  local clean="$READBACK_DIR/$id-XMS.LOG"
   [ -s "$log" ] || die "missing XMS test artifact: $id"
-  tr -d '\r' < "$log" > "$clean"
-  grep -Fq 'Extended Memory Manager Found' "$clean" || die "XMS not installed: $id"
-  grep -Eq '^[[:space:]]*[1-9][0-9]* Kb Free Found and Allocated' "$clean" || die "no XMS memory allocated: $id"
-  grep -Eq '^[[:space:]]*[1-9][0-9]* handle\(s\) allocated' "$clean" || die "no XMS handles allocated: $id"
-  grep -Fq 'Checking Handle ' "$clean" || die "XMS data verification did not run: $id"
-  grep -Fq 'Try Moves from Wrap Area' "$clean" || die "XMS boundary checks did not run: $id"
-  grep -Fq 'XMM Test Completed' "$clean" || die "XMS test did not finish: $id"
+  grep -Eq '^[[:space:]]*[1-9][0-9]* Kb Free Found and Allocated' "$log" || die "no XMS memory allocated: $id"
+  grep -Eq '^[[:space:]]*[1-9][0-9]* handle\(s\) allocated' "$log" || die "no XMS handles allocated: $id"
   if [ "$emm" = yes ]; then
-    grep -Eq '^[[:space:]]*EMM386[[:space:]]' "$clean" ||
-      die "EMM386 not resident: $id"
-    grep -Eq 'Largest free upper memory block[[:space:]]+[1-9][0-9,]*' "$clean" ||
+    grep -Eq 'Largest free upper memory block[[:space:]]+[1-9][0-9,]*' "$log" ||
       die "no upper memory available: $id"
-  else
-    if grep -Eq '^[[:space:]]*EMM386[[:space:]]' "$clean"; then
-      die "unexpected EMM386 resident: $id"
-    fi
   fi
   if [ "$mode" = HIGH ]; then
-    grep -Eiq '^Could not Get HMA, Error Code[[:space:]]+(ff)?91[[:space:]]*$' "$clean" ||
+    grep -Eiq '^Could not Get HMA, Error Code[[:space:]]+(ff)?91[[:space:]]*$' "$log" ||
       die "XMS test did not confirm HMA is occupied: $id"
-    if grep -Ei 'Error Code|Comparison Failed|Unexpected success' "$clean" |
+    if grep -Ei 'Error Code' "$log" |
        grep -Eiv '^Could not Get HMA, Error Code[[:space:]]+(ff)?91[[:space:]]*$'; then
-      die "unexpected Microsoft XMS test failure: $id"
-    fi
-  else
-    grep -Fq 'Got HMA with Request of' "$clean" || die "free HMA not available: $id"
-    if grep -Ei 'Error Code|Comparison Failed|Unexpected success' "$clean"; then
       die "unexpected Microsoft XMS test failure: $id"
     fi
   fi

@@ -16,5 +16,25 @@ t04xx: .SYMBOLIC
 
 t0422: .SYMBOLIC
     @echo [t0422] HIMEM DOS=HIGH,UMB with EMM386 NOEMS without RAMDrive >> $(TESTLOG)
-    FIND "Memory checks completed" $(ARTIFACTS)\T0422.LOG > NUL
+    VER > $(ARTIFACTS)\T0422.LOG
+    FIND "7.1" $(ARTIFACTS)\T0422.LOG > NUL
+    MEM /C >> $(ARTIFACTS)\T0422.LOG
+    FIND "HIMEM" $(ARTIFACTS)\T0422.LOG > NUL
+    FIND "PC DOS is resident in the high memory area." $(ARTIFACTS)\T0422.LOG > NUL
+    FIND "EMM386" $(ARTIFACTS)\T0422.LOG > NUL
+# HITEST checks HMA allocation but releases the HMA even if the request failed.
+# With DOS=HIGH, this could release the HMA owned by DOS.
+# HITEST is therefore excluded from this regression test.
+    XMSTEST.EXE >> $(ARTIFACTS)\T0422.LOG
+    FIND "Extended Memory Manager Found" $(ARTIFACTS)\T0422.LOG > NUL
+    FIND "Checking Handle " $(ARTIFACTS)\T0422.LOG > NUL
+    FIND "Try Moves from Wrap Area" $(ARTIFACTS)\T0422.LOG > NUL
+    FIND "XMM Test Completed" $(ARTIFACTS)\T0422.LOG > NUL
+    CALL NFIND.BAT "Comparison Failed" $(ARTIFACTS)\T0422.LOG /I
+    CALL NFIND.BAT "Unexpected success" $(ARTIFACTS)\T0422.LOG /I
+    CALL NFIND.BAT "Move Extended with Odd Length" $(ARTIFACTS)\T0422.LOG /I
+    CALL NFIND.BAT "Move Extended with Length too long" $(ARTIFACTS)\T0422.LOG /I
+    CALL NFIND.BAT "Move Extended Base+Length too large" $(ARTIFACTS)\T0422.LOG /I
+    CALL NFIND.BAT "Move Extended from Invalid Handle" $(ARTIFACTS)\T0422.LOG /I
+    CALL NFIND.BAT "Move Extended overflowing end of Conventional" $(ARTIFACTS)\T0422.LOG /I
     @echo [t0422] PASSED >> $(TESTLOG)
