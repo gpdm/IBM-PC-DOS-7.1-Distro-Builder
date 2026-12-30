@@ -132,8 +132,6 @@ prepare_hdd_images () {
   local log="$TEST_LOG"
   local tail_pid rc=0
 
-  mkdir -p "$BOOT_PAYLOAD/HARNESS"
-
   echo "Dispatching HDD image creation to DOSBox-X ..."
   echo "HDD image creation log: $log"
 
@@ -153,7 +151,6 @@ prepare_hdd_images () {
     die "HDD image creation did not complete: $log"
 
   echo "Verifying generated HDD images ..."
-  [ -s "$BOOT_PAYLOAD/HARNESS/SHUTDOWN.COM" ] || die 'missing DOSBox-X SHUTDOWN.COM'
   verify_hdd_image "$IMAGE_DIR/t0201_HD_FORMAT_TARGET.img" 260,16,63 none
   verify_hdd_image "$IMAGE_DIR/t0211_HD_SYS_TARGET.img" 260,16,63 none
   verify_hdd_image "$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img" 1023,32,63 none
@@ -176,9 +173,6 @@ prepare_boot_payload () {
     mkdir -p "$BOOT_PAYLOAD/$(dirname "$file")"
     if [ "$component" != dist ]; then
       extract "$component" "${member:-${file##*/}}" "$BOOT_PAYLOAD/$file"
-    elif [ "$file" = HARNESS/SHUTDOWN.COM ]; then
-      # Already exported directly into the payload by prepare_hdd_images.
-      [ -s "$BOOT_PAYLOAD/$file" ] || die "missing file: $file"
     elif [[ "$file" = ASSERTRS/* ]]; then
       cp "$HARNESS_DIR/test/asserters/${file##*/}" "$BOOT_PAYLOAD/$file"
     elif [ "$file" = HARNESS/FDISK.SCR ]; then

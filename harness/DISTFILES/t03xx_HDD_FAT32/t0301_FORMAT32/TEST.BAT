@@ -13,7 +13,8 @@ WMAKE -f TEST.MK partition
 IF ERRORLEVEL 1 GOTO PARTFAIL
 :REBOOT
 REM Reboot after WMAKE has returned, if FDISK did not reboot itself.
-SHUTDOWN /R
+FDAPM FLUSH
+FDAPM COLDBOOT
 GOTO END
 :PARTDONE
 WMAKE -f TEST.MK rebooted
