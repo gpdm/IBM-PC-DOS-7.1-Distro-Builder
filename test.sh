@@ -397,7 +397,6 @@ run_floppy_boot () {
   local img="$IMAGE_DIR/$3" conf="$4"
 
   echo "Verifying $id: ${img##*/}" | tee -a "$TEST_LOG"
-  verify_system_files "$img" floppy
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${img##*/}"
   copy_startup_files "$scenario" "$img"
@@ -711,11 +710,13 @@ run_tests () {
   run_guest t0101 "$IMAGE_DIR/t0101_FLOPPY_FORMAT_BOOT.img" \
     "$HARNESS_DIR/DISTFILES/t01xx_FLOPPY/t0101_FORMAT/t0101_dosbox.conf"
   check_guest_pass "$IMAGE_DIR/t0101_FLOPPY_FORMAT_BOOT.img" t0101
+  verify_system_files "$IMAGE_DIR/t0101_FLOPPY_FORMAT_TARGET.img" floppy
   echo '[t0101] PASSED' | tee -a "$TEST_LOG"
 
   run_guest t0111 "$IMAGE_DIR/t0111_FLOPPY_SYS_BOOT.img" \
     "$HARNESS_DIR/DISTFILES/t01xx_FLOPPY/t0111_SYS/t0111_dosbox.conf"
   check_guest_pass "$IMAGE_DIR/t0111_FLOPPY_SYS_BOOT.img" t0111
+  verify_system_files "$IMAGE_DIR/t0111_FLOPPY_SYS_TARGET.img" floppy
   echo '[t0111] PASSED' | tee -a "$TEST_LOG"
 
   run_floppy_boot t0121 t01xx_FLOPPY/t0121_BOOT_FORMAT \
