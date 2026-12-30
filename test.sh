@@ -128,11 +128,10 @@ verify_hdd_image () {
 # Function: prepare_hdd_images
 # Create disposable blank and formatted HDD images in one DOSBox-X session.
 prepare_hdd_images () {
-  local log="$LOG_DIR/IMAGES.LOG"
+  local log="$TEST_LOG"
   local tail_pid rc=0
 
   mkdir -p "$BOOT_PAYLOAD/HARNESS"
-  : > "$log"
 
   echo "Dispatching HDD image creation to DOSBox-X ..."
   echo "HDD image creation log: $log"
