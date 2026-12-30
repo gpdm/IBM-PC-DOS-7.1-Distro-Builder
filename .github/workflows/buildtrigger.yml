@@ -1,0 +1,26 @@
+name: Trigger Private CI
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'DISTFILES/**'
+      - 'files.conf'
+      - 'sources.conf'
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Trigger Build
+        env:
+          GH_TOKEN: ${{ secrets.PCDOS7_AUTO_TRIGGER_BUILD }}
+        run: |
+          gh workflow run build.yml \
+            --repo gpdm/IBM-PC-DOS-7.1-Distro-Builder-private \
+            --ref main \
+            -f ref="${GITHUB_SHA}"

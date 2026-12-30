@@ -1,0 +1,20 @@
+# PC DOS 7.1 build plan, for harness/testreport.py.
+# The actual build steps are executed by build.sh.
+# Build IDs are stable. Gaps are intentional.
+
+BUILD: bld00xx bld001 bld002 bld003 bld004
+
+bld00xx:
+    @echo [bld00xx] BUILD: Assemble PC DOS 7.1 payload
+
+bld001:
+    @echo [bld001] Load source definitions
+
+bld002:
+    @echo [bld002] Fetch and verify source archives
+
+bld003:
+    @echo [bld003] Extract source archives
+
+bld004:
+    @echo [bld004] Assemble, patch and publish DOS payload

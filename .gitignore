@@ -2,3 +2,4 @@
 ._*
 /BUILD/stage.*/
 uv.lock
+.venv
