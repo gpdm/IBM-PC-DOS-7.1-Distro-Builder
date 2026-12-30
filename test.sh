@@ -184,7 +184,7 @@ prepare_boot_payload () {
       cp "$HARNESS_DIR/test/helpers/FDISK.SCR" "$BOOT_PAYLOAD/$file"
     elif [ "$file" = HARNESS/DISKWIPE.DBG ]; then
       cp "$HARNESS_DIR/test/helpers/diskwipe.dbg" "$BOOT_PAYLOAD/$file"
-    elif [ "$file" = HARNESS/RAMTEST.BAT ]; then
+    elif [ "$file" = HARNESS/RAMTEST.BAT ] || [ "$file" = HARNESS/FINDRAM.BAT ]; then
       cp "$HARNESS_DIR/test/helpers/${file##*/}" "$BOOT_PAYLOAD/$file"
     else
       [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
