@@ -101,6 +101,26 @@ prepare_floppy_images () {
   make_image "$IMAGE_DIR/t0111_FLOPPY_SYS_TARGET.img" 1440 TEST no
 }
 
+# Function: read_mbr
+# Read the first primary partition entry and classify its partition type.
+# Outputs: MBR_ACTIVE, MBR_TYPE, MBR_SIGNATURE, MBR_OFFSET, MBR_KIND.
+read_mbr () {
+  local disk="$1" a b c d
+
+  MBR_ACTIVE="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
+  MBR_TYPE="$(od -An -tx1 -j 450 -N 1 "$disk" | tr -d '[:space:]')"
+  MBR_SIGNATURE="$(od -An -tx1 -j 510 -N 2 "$disk" | tr -d '[:space:]')"
+  read -r a b c d <<< "$(od -An -tu1 -j 454 -N 4 "$disk")"
+  MBR_OFFSET=$(((a + (b << 8) + (c << 16) + (d << 24)) * 512))
+
+  case "$MBR_TYPE" in
+    00) MBR_KIND=none ;;
+    04|06|0e) MBR_KIND=16 ;;
+    0b|0c) MBR_KIND=32 ;;
+    *) MBR_KIND=unknown ;;
+  esac
+}
+
 # Function: verify_hdd_image
 # Check the image size, partition type and access to formatted volumes.
 # Parameters:
@@ -109,18 +129,16 @@ prepare_floppy_images () {
 # - $3: Filesystem (none, 16 or 32)
 verify_hdd_image () {
   local img="$1" chs="$2" fat="$3"
-  local cylinders heads sectors type
+  local cylinders heads sectors
 
   IFS=',' read -r cylinders heads sectors <<< "$chs"
   [ -f "$img" ] || die "missing image: ${img##*/}"
   [ "$(bytes "$img")" = "$((cylinders * heads * sectors * 512))" ] || die "wrong image size: ${img##*/}"
 
-  type="$(od -An -tx1 -j 450 -N 1 "$img" | tr -d '[:space:]')"
-  case "$fat:$type" in
-    none:00) return 0 ;;
-    16:04|16:06|16:0e|32:0b|32:0c) ;;
-    *) die "unexpected partition type in ${img##*/}: $type" ;;
-  esac
+  read_mbr "$img"
+  [ "$MBR_KIND" = "$fat" ] ||
+    die "unexpected partition type in ${img##*/}: $MBR_TYPE"
+  [ "$fat" != none ] || return 0
 
   printf 'drive t: file="%s" partition=1\n' "$img" > "$TEST_DIR/mtoolsrc"
   MTOOLSRC="$TEST_DIR/mtoolsrc" mdir t: > /dev/null || die "cannot access image: ${img##*/}"
@@ -367,19 +385,23 @@ verify_system_files () {
 }
 
 # Function: verify_partition
-# Confirm FDISK created an active FAT16 primary partition and an MBR.
-# This is called only once the emulator has shut down after reboot.
+# Confirm the expected primary partition and MBR signature after FDISK.
+# Require the active flag only when requested by the test.
 verify_partition () {
-  local img="$1" type active signature
-  type="$(od -An -tx1 -j 450 -N 1 "$img" | tr -d '[:space:]')"
-  active="$(od -An -tx1 -j 446 -N 1 "$img" | tr -d '[:space:]')"
-  signature="$(od -An -tx1 -j 510 -N 2 "$img" | tr -d '[:space:]')"
-  case "$type" in
-    04|06|0e) ;;
-    *) die "FDISK did not create a FAT16 primary partition: ${img##*/}" ;;
-  esac
-  [ "$active" = 80 ] && [ "$signature" = 55aa ] ||
-    die "FDISK did not create an active bootable MBR: ${img##*/}"
+  local disk="$1" fat="$2" require_active="$3"
+
+  read_mbr "$disk"
+
+  [ "$MBR_KIND" = "$fat" ] ||
+    die "unexpected partition type in ${disk##*/}: $MBR_TYPE"
+
+  [ "$MBR_SIGNATURE" = 55aa ] ||
+    die "invalid MBR signature: ${disk##*/}"
+
+  if [ "$require_active" = yes ]; then
+    [ "$MBR_ACTIVE" = 80 ] ||
+      die "primary partition is not active: ${disk##*/}"
+  fi
 }
 
 # Function: run_floppy_boot
@@ -424,7 +446,7 @@ run_hdd_test () {
   run_guest "$id" "$boot" "$scenario/${id}_dosbox-fdisk.conf"
   check_marker "$boot" PART.OK REBOOTED
   check_marker "$boot" WIPE.TAG WIPED
-  verify_partition "$disk"
+  verify_partition "$disk" 16 yes
 
   printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
   mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
@@ -441,22 +463,14 @@ run_fat32_format () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/$2"
   local boot="$IMAGE_DIR/${id}_HD_FORMAT32_BOOT.img"
   local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img"
-  local type signature active
 
   reset_partition_test "$boot" "$id"
   run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
   check_marker "$boot" PART.OK REBOOTED
   check_marker "$boot" WIPE.TAG WIPED
 
-  type="$(od -An -tx1 -j 450 -N 1 "$disk" | tr -d '[:space:]')"
-  signature="$(od -An -tx1 -j 510 -N 2 "$disk" | tr -d '[:space:]')"
-  active="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
-  case "$type" in
-    0b|0c) ;;
-    *) die "FDISK32 did not create a FAT32 primary partition: $type" ;;
-  esac
-  [ "$signature" = 55aa ] || die 'FDISK32 did not create a valid MBR'
-  echo "FDISK32 partition type: $type, active flag: $active" | tee -a "$TEST_LOG"
+  verify_partition "$disk" 32 no
+  echo "FDISK32 partition type: $MBR_TYPE, active flag: $MBR_ACTIVE" | tee -a "$TEST_LOG"
 
   if [ "$id" = t0302 ]; then
     # The first FORMAT32 must operate on an unformatted partition.
@@ -518,17 +532,10 @@ run_fat32_format_sys () {
 run_hdd_boot () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
   local disk="$IMAGE_DIR/$3" conf="$4"
-  local active a b c d offset volume
+  local volume
 
-  active="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
-  [ "$active" = 80 ] || die "primary partition is not active; cannot boot: ${disk##*/}"
-
-  # mtools accepts disk.img@@byte_offset; use the actual partition LBA.
-  read -r a b c d <<< "$(od -An -tu1 -j 454 -N 4 "$disk")"
-  offset=$(((a + (b << 8) + (c << 16) + (d << 24)) * 512))
-  [ "$offset" -gt 0 ] || die "invalid partition offset: ${disk##*/}"
-  volume="$disk@@$offset"
-  echo "Booting HDD: ${disk##*/}, partition offset: $offset" | tee -a "$TEST_LOG"
+  volume="$(partition_volume "$disk")"
+  echo "Booting HDD: ${disk##*/}, partition offset: ${volume##*@@}" | tee -a "$TEST_LOG"
 
   copy_payload "$BOOT_PAYLOAD" "$volume" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${disk##*/}"
@@ -542,16 +549,20 @@ run_hdd_boot () {
 }
 
 
-# Function: memory_volume
-# Resolve the active FAT16 boot partition of the existing HDD image.
-memory_volume () {
-  local disk="$1" active a b c d offset
-  active="$(od -An -tx1 -j 446 -N 1 "$disk" | tr -d '[:space:]')"
-  [ "$active" = 80 ] || die "memory test HDD is not bootable: ${disk##*/}"
-  read -r a b c d <<< "$(od -An -tu1 -j 454 -N 4 "$disk")"
-  offset=$(((a + (b << 8) + (c << 16) + (d << 24)) * 512))
-  [ "$offset" -gt 0 ] || die "invalid partition offset: ${disk##*/}"
-  printf '%s@@%s\n' "$disk" "$offset"
+# Function: partition_volume
+# Resolve the active boot partition as an mtools disk.img@@byte_offset volume.
+partition_volume () {
+  local disk="$1"
+
+  read_mbr "$disk"
+
+  [ "$MBR_ACTIVE" = 80 ] ||
+    die "primary partition is not active: ${disk##*/}"
+
+  [ "$MBR_OFFSET" -gt 0 ] ||
+    die "invalid partition offset: ${disk##*/}"
+
+  printf '%s@@%s\n' "$disk" "$MBR_OFFSET"
 }
 
 # Function: prepare_memory_hdd
@@ -559,7 +570,7 @@ memory_volume () {
 # Its support tools are present; add the memory tools and actual DOS payload once.
 prepare_memory_hdd () {
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume file
-  volume="$(memory_volume "$disk")"
+  volume="$(partition_volume "$disk")"
   for file in HIMEM.SYS EMM386.EXE RAMDRIVE.SYS MEM.EXE XCOPY.EXE BACKUP.COM RESTORE.COM DELTREE.EXE; do
     [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing memory test DOS file: $file"
   done
@@ -627,7 +638,7 @@ run_memory_test () {
     emm=yes
   fi
 
-  volume="$(memory_volume "$disk")"
+  volume="$(partition_volume "$disk")"
   if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
     echo "Removing previous test artifact: $dir"
     mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
@@ -665,7 +676,7 @@ run_setver_test () {
   local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
 
-  volume="$(memory_volume "$disk")"
+  volume="$(partition_volume "$disk")"
   if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
     echo "Removing previous test artifact: $dir"
     mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
