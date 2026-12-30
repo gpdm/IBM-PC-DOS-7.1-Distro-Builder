@@ -433,22 +433,38 @@ reset_partition_test () {
   rm -f "$ARTIFACT_DIR/$artifact"
 }
 
-# Function: run_hdd_test
-# Wipe, reboot, partition, reboot and format; verify the final transfer.
-run_hdd_test () {
-  local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
-  local boot="$IMAGE_DIR/$3" disk="$IMAGE_DIR/$4"
+# Function: run_partition_phase
+# Reset guest state, run partitioning and verify the reboot checkpoints.
+run_partition_phase () {
+  local id="$1" boot="$2" conf="$3"
 
   reset_partition_test "$boot" "$id"
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox-fdisk.conf"
+  run_guest "$id" "$boot" "$conf"
   check_marker "$boot" PART.OK REBOOTED
   check_marker "$boot" WIPE.TAG WIPED
-  verify_partition "$disk" 16 yes
+}
+
+# Function: run_format_phase
+# Select the format phase and verify the guest result.
+run_format_phase () {
+  local id="$1" boot="$2" conf="$3"
 
   printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
   mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox-format.conf"
+  run_guest "$id" "$boot" "$conf"
   check_guest_pass "$boot" "$id"
+}
+
+# Function: run_fat16_format
+# Wipe, reboot, partition with FDISK, reboot, format and verify the system transfer.
+run_fat16_format () {
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
+  local boot="$IMAGE_DIR/$3" disk="$IMAGE_DIR/$4"
+
+  run_partition_phase "$id" "$boot" "$scenario/${id}_dosbox-fdisk.conf"
+  verify_partition "$disk" 16 yes
+
+  run_format_phase "$id" "$boot" "$scenario/${id}_dosbox-format.conf"
   verify_hdd_image "$disk" 260,16,63 16
   verify_system_files "$disk" hd
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
@@ -460,11 +476,9 @@ run_fat32_format () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/$2"
   local boot="$IMAGE_DIR/${id}_HD_FORMAT32_BOOT.img"
   local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img"
+  local conf="$scenario/${id}_dosbox.conf"
 
-  reset_partition_test "$boot" "$id"
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
-  check_marker "$boot" PART.OK REBOOTED
-  check_marker "$boot" WIPE.TAG WIPED
+  run_partition_phase "$id" "$boot" "$conf"
 
   verify_partition "$disk" 32 no
   echo "FDISK32 partition type: $MBR_TYPE, active flag: $MBR_ACTIVE" | tee -a "$TEST_LOG"
@@ -478,10 +492,7 @@ run_fat32_format () {
     echo "Unformatted target verified: ${disk##*/}" | tee -a "$TEST_LOG"
   fi
 
-  printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
-  mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
-  check_guest_pass "$boot" "$id"
+  run_format_phase "$id" "$boot" "$conf"
   verify_hdd_image "$disk" 1023,32,63 32
   if [ "$id" = t0302 ]; then
     verify_system_files "$disk" hd
@@ -721,9 +732,9 @@ run_tests () {
   run_floppy_boot t0122 t01xx_FLOPPY/t0122_BOOT_SYS \
     t0111_FLOPPY_SYS_TARGET.img t0122_dosbox-sys.conf
 
-  run_hdd_test t0201 t02xx_HDD_FAT16/t0201_FORMAT \
+  run_fat16_format t0201 t02xx_HDD_FAT16/t0201_FORMAT \
     t0201_HD_FORMAT_BOOT.img t0201_HD_FORMAT_TARGET.img
-  run_hdd_test t0211 t02xx_HDD_FAT16/t0211_SYS \
+  run_fat16_format t0211 t02xx_HDD_FAT16/t0211_SYS \
     t0211_HD_SYS_BOOT.img t0211_HD_SYS_TARGET.img
   run_hdd_boot t0221 t02xx_HDD_FAT16/t0221_BOOT_FORMAT \
     t0201_HD_FORMAT_TARGET.img t0221_dosbox.conf
