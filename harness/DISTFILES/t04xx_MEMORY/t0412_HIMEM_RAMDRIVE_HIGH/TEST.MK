@@ -19,7 +19,7 @@ t0412: .SYMBOLIC
     VER > $(ARTIFACTS)\T0412.LOG
     FIND "7.1" $(ARTIFACTS)\T0412.LOG > NUL
     MEM /C >> $(ARTIFACTS)\T0412.LOG
-    FIND "HIMEM" $(ARTIFACTS)\T0412.LOG > NUL
+    FIND "HIMEM" $(ARTIFACTS)\T0412.LOG | FIND "816" > NUL
     FIND "PC DOS is resident in the high memory area." $(ARTIFACTS)\T0412.LOG > NUL
     CALL NFIND.BAT $(ARTIFACTS)\T0412.LOG "EMM386"
     # HITEST checks HMA allocation but releases the HMA even if the request failed.
