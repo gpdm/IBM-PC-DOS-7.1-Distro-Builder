@@ -614,7 +614,7 @@ verify_ramdrive_readback () {
     -x '.DS_Store' \
     -x '._*' \
     "$DOS_PAYLOAD_DIR" "$readback/restored" ||
-    die "RAMDrive restored data differs: $id"   
+    die "RAMDrive restored data differs: $id"    
   echo "RAMDrive binary readback verified: $id" | tee -a "$TEST_LOG"
 }
 
@@ -622,7 +622,19 @@ verify_ramdrive_readback () {
 # Reboot the same FAT16 HDD with fresh startup files and guest test artifacts.
 run_memory_test () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t04xx_MEMORY/$2"
-  local mode="$3" ram="$4" emm="$5" disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
+  local config="$scenario/CONFIG.SYS" mode=LOW ram=no emm=no
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
+
+  if grep -qi '^DOS=HIGH' "$config"; then
+    mode=HIGH
+  fi
+  if grep -Eiq '^DEVICE=.*\\RAMDRIVE\.SYS' "$config"; then
+    ram=yes
+  fi
+  if grep -Eiq '^DEVICE=.*\\EMM386\.EXE' "$config"; then
+    emm=yes
+  fi
+
   volume="$(memory_volume "$disk")"
   if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
     echo "Removing previous test artifact: $dir"
@@ -645,14 +657,14 @@ run_memory_test () {
 # Function: run_memory_tests
 run_memory_tests () {
   prepare_memory_hdd
-  run_memory_test t0401 t0401_HIMEM_LOW LOW no no
-  run_memory_test t0402 t0402_HIMEM_HIGH HIGH no no
-  run_memory_test t0411 t0411_HIMEM_RAMDRIVE_LOW LOW yes no
-  run_memory_test t0412 t0412_HIMEM_RAMDRIVE_HIGH HIGH yes no
-  run_memory_test t0421 t0421_HIMEM_EMM386_LOW LOW no yes
-  run_memory_test t0422 t0422_HIMEM_EMM386_HIGH HIGH no yes
-  run_memory_test t0431 t0431_HIMEM_EMM386_RAMDRIVE_LOW LOW yes yes
-  run_memory_test t0432 t0432_HIMEM_EMM386_RAMDRIVE_HIGH HIGH yes yes
+  run_memory_test t0401 t0401_HIMEM_LOW
+  run_memory_test t0402 t0402_HIMEM_HIGH
+  run_memory_test t0411 t0411_HIMEM_RAMDRIVE_LOW
+  run_memory_test t0412 t0412_HIMEM_RAMDRIVE_HIGH
+  run_memory_test t0421 t0421_HIMEM_EMM386_LOW
+  run_memory_test t0422 t0422_HIMEM_EMM386_HIGH
+  run_memory_test t0431 t0431_HIMEM_EMM386_RAMDRIVE_LOW
+  run_memory_test t0432 t0432_HIMEM_EMM386_RAMDRIVE_HIGH
 }
 
 # Function: run_setver_test
