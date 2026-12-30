@@ -609,8 +609,12 @@ verify_ramdrive_readback () {
   mkdir -p "$readback/restored"
   mcopy -s -i "$volume" '::RESTORED/*' "$readback/restored/" ||
     die "cannot read restored DOS files: $id"
-  "$DIFF" -r --ignore-file-name-case "$DOS_PAYLOAD_DIR" "$readback/restored" ||
-    die "RAMDrive restored data differs: $id"    
+  "$DIFF" -r --ignore-file-name-case \
+    -x '.gitignore' \
+    -x '.DS_Store' \
+    -x '._*' \
+    "$DOS_PAYLOAD_DIR" "$readback/restored" ||
+    die "RAMDrive restored data differs: $id"   
   echo "RAMDrive binary readback verified: $id" | tee -a "$TEST_LOG"
 }
 
