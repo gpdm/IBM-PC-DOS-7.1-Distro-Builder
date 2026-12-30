@@ -578,9 +578,6 @@ prepare_memory_hdd () {
   mmd -i "$volume" ::DOS || die 'cannot create C:\DOS on memory test HDD'
   mcopy -s -i "$volume" "$DOS_PAYLOAD_DIR"/* ::DOS/ ||
     die 'cannot copy DOS payload onto memory test HDD'
-  mkdir -p "$READBACK_DIR/memory-original"
-  mcopy -s -i "$volume" '::DOS/*' "$READBACK_DIR/memory-original/" ||
-    die 'cannot read original DOS files'
 }
 
 # Function: verify_xms_test
@@ -612,8 +609,8 @@ verify_ramdrive_readback () {
   mkdir -p "$readback/restored"
   mcopy -s -i "$volume" '::RESTORED/*' "$readback/restored/" ||
     die "cannot read restored DOS files: $id"
-  "$DIFF" -r --ignore-file-name-case "$READBACK_DIR/memory-original" "$readback/restored" ||
-    die "RAMDrive restored data differs: $id"
+  "$DIFF" -r --ignore-file-name-case "$DOS_PAYLOAD_DIR" "$readback/restored" ||
+    die "RAMDrive restored data differs: $id"    
   echo "RAMDrive binary readback verified: $id" | tee -a "$TEST_LOG"
 }
 
