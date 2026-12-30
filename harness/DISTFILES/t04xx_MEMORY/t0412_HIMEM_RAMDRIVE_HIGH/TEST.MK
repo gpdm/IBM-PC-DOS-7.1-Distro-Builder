@@ -40,7 +40,7 @@ t0412: .SYMBOLIC
     #    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended Base+Length too large"
     CALL NFIND.BAT $(ARTIFACTS)\T0412.LOG "Move Extended from Invalid Handle"
     CALL NFIND.BAT $(ARTIFACTS)\T0412.LOG "Move Extended overflowing end of Conventional"
-    CALL NORAMDRV.BAT $(ARTIFACTS)\T0412.LOG
+    CALL NORAMDRV.BAT >> $(ARTIFACTS)\T0412.LOG
     CALL RAMTEST.BAT $(ARTIFACTS)\T0412.LOG
     FIND "RAMDrive round trip completed" $(ARTIFACTS)\T0412.LOG > NUL
     @echo [t0412] PASSED >> $(TESTLOG)

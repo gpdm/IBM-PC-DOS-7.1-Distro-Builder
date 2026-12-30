@@ -1,8 +1,7 @@
 @ECHO OFF
-REM Usage: CALL NORAMDRV.BAT logfile
 REM Invert FINDDISK: fail when no RAMDrive is found.
 ECHO Checking that RAMDrive exists
-FINDDISK RAMDRIVE >> %1
+FINDDISK RAMDRIVE
 IF ERRORLEVEL 1 GOTO PASS
 
 ECHO Assertion failed, no RAMDrive found
