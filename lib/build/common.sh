@@ -29,7 +29,7 @@
 # Library-managed variables:
 #   UPX, DIFF (when diff is requested), PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.6"
+BUILD_LIB_COMMON__VER="0.3.7"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -86,6 +86,31 @@ acquire_lock () {
     sleep 1
     waited=$(( waited + 1 ))
   done
+}
+
+# Function: generate_junit_report
+# Render the log as JUnit XML, if uv is available.
+# Reporting is optional and must not affect the build or test result.
+# Parameters:
+# - $1: Log file
+# - $2: Makefile containing the test or build definitions
+generate_junit_report () {
+  local logfile="$1" makefile="$2"
+
+  if ! command -v uv > /dev/null 2>&1; then
+    echo "NOTICE: uv is not currently installed, JUnit rendering not available." | tee -a "$logfile"
+    return 0
+  fi
+
+  echo "Rendering test results as JUnit XML ..." | tee -a "$logfile"
+  if ! uv run --project "$PROJECT_DIR/harness" \
+      "$PROJECT_DIR/harness/testreport.py" \
+      --project-name "$PROJECT_NAME" \
+      -f "$logfile" -m "$makefile" -verbose 2>&1 | tee -a "$logfile"; then
+    echo "WARNING: JUnit report generation failed." | tee -a "$logfile"
+  fi
+
+  return 0
 }
 
 # Function: die

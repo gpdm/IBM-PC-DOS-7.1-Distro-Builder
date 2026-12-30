@@ -33,6 +33,7 @@ ARTIFACT_DIR="$LOG_DIR/ARTIFACT"
 # This is the fixed test directory, not a separate temporary directory.
 STAGE_DIR="$TEST_DIR"
 HARNESS_DIR="$PROJECT_DIR/harness"
+TEST_MK="$HARNESS_DIR/test/TEST.MK"
 SOURCES_FILE="$HARNESS_DIR/sources.conf"
 FILES_FILE="$HARNESS_DIR/files.conf"
 DOS_PAYLOAD_DIR="${DOS_PAYLOAD_DIR:-$BUILD_DIR/payload}"
@@ -690,6 +691,15 @@ run_setver_test () {
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
+# Function: finish_tests
+# Generate the report while holding the lock, preserving the test exit code.
+finish_tests () {
+  local rc="$1"
+  generate_junit_report "$TEST_LOG" "$TEST_MK" || true
+  release_lock
+  exit "$rc"
+}
+
 # Function: run_tests
 # Execute the test groups in the order defined by harness/test/TEST.MK.
 run_tests () {
@@ -767,6 +777,7 @@ fetch_sources
 prepare_images
 
 echo "Test images: $IMAGE_DIR"
+trap 'finish_tests "$?"' EXIT
 run_tests
 
 # -----------------------

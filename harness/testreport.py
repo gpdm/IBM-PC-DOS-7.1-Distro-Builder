@@ -163,6 +163,12 @@ def parse_arguments():
     )
 
     parser.add_argument(
+        "--project-name",
+        metavar="NAME",
+        help="Project name to use in the JUnit report title",
+    )
+
+    parser.add_argument(
         "-verbose",
         dest="verbose",
         action="store_true",
@@ -702,6 +708,7 @@ def build_junit_report(
     started,
     results,
     failed_test,
+    project_name=None,
 ):
     # FIXME: I should move this up to init so it catches right at the start
     try:
@@ -721,7 +728,8 @@ def build_junit_report(
         ) from error
 
     report_timestamp = datetime.now().astimezone().isoformat(timespec="microseconds")
-    xml = JUnitXml(f"3CCFGCLI Test Results {report_timestamp}")
+    report_name = f"{project_name} Test Results" if project_name else "Test Results"
+    xml = JUnitXml(f"{report_name} {report_timestamp}")
 
     for group in groups:
         group_name = group["name"]
@@ -1002,6 +1010,7 @@ def main():
             started,
             results,
             failed_test,
+            project_name=args.project_name,
         )
 
     except (
