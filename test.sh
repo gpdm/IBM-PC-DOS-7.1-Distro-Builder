@@ -742,8 +742,8 @@ check_metadata
 # Every test run starts with fresh test media and logs.
 # Preserve tracked log directories, .gitignore files and the CI HOST.LOG.
 # Do not remove BUILD/payload or the download cache.
-rm -rf "$TEST_DIR"
 mkdir -p "$CACHE_DIR" "$IMAGE_DIR" "$BOOT_PAYLOAD" "$READBACK_DIR" "$ARTIFACT_DIR"
+find "$TEST_DIR" -type f ! -name '.gitignore' -delete
 find "$ARTIFACT_DIR" -maxdepth 1 -type f -name '*.LOG' -exec rm -f {} +
 : > "$TEST_LOG"
 rm -f "$LOG_DIR/TEST.JUNIT.XML"
