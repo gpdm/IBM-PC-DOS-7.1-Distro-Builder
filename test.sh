@@ -138,10 +138,7 @@ prepare_hdd_images () {
   tail -f "$log" &
   tail_pid=$!
 
-  (
-    cd "$IMAGE_DIR"
-    "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$HARNESS_DIR/test/autoexec-hdinit" > /dev/null 2>&1
-  ) || rc=$?
+  run_dosbox "$HARNESS_DIR/test/autoexec-hdinit" || rc=$?
 
   kill "$tail_pid" 2>/dev/null || true
   wait "$tail_pid" 2>/dev/null || true
