@@ -226,23 +226,26 @@ prepare_boot_payload () {
   mattrib -i "$IMAGE_DIR/t0001_BOOT.img" +h +s +r ::IBMBIO.COM ::IBMDOS.COM
 }
 
-# Function: copy_startup_files
-# Copy scenario-specific startup files when present, otherwise the common files.
+# Function: copy_scenario_files
+# Copy scenario-specific files when present, otherwise the common files.
+# TEST.MK must always come from the scenario.
 # Reused volumes require explicit overwrite, as before.
-copy_startup_files () {
+copy_scenario_files () {
   local scenario="$1" img="$2" overwrite="${3:-no}"
   local file dir
 
-  for file in CONFIG.SYS AUTOEXEC.BAT TEST.BAT; do
+  for file in CONFIG.SYS AUTOEXEC.BAT TEST.BAT TEST.MK; do
     dir="$scenario"
-    [ -f "$dir/$file" ] || dir="$HARNESS_DIR/DISTFILES"
-    [ -f "$dir/$file" ] || die "missing startup file: $file (${scenario##*/})"
+    if [ "$file" != TEST.MK ] && [ ! -f "$dir/$file" ]; then
+      dir="$HARNESS_DIR/DISTFILES"
+    fi
+    [ -f "$dir/$file" ] || die "missing scenario file: $file (${scenario##*/})"
     if [ "$overwrite" = yes ]; then
       mcopy -o -i "$img" "$dir/$file" "::$file" ||
-        die "cannot copy startup file: $file (${scenario##*/})"
+        die "cannot copy scenario file: $file (${scenario##*/})"
     else
       copy_payload "$dir" "$img" "$file" ||
-        die "startup file does not fit: $file (${scenario##*/})"
+        die "scenario file does not fit: $file (${scenario##*/})"
     fi
   done
 }
@@ -277,14 +280,10 @@ prepare_images () {
     esac
 
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
-    copy_startup_files "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name"
-    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" TEST.MK ||
-      die "scenario files do not fit: $scenario"
+    copy_scenario_files "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name"
   done
 
-  copy_startup_files "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img"
-  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" TEST.MK ||
-    die 'baseline boot files do not fit'
+  copy_scenario_files "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img"
 }
 
 # Function: run_dosbox
@@ -413,9 +412,7 @@ run_floppy_boot () {
   echo "Verifying $id: ${img##*/}" | tee -a "$TEST_LOG"
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${img##*/}"
-  copy_startup_files "$scenario" "$img"
-  copy_payload "$scenario" "$img" TEST.MK ||
-    die "boot-check startup files do not fit: ${img##*/}"
+  copy_scenario_files "$scenario" "$img"
   run_guest "$id" "$img" "$scenario/$conf"
   check_guest_pass "$img" "$id"
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
@@ -539,9 +536,7 @@ run_hdd_boot () {
 
   copy_payload "$BOOT_PAYLOAD" "$volume" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${disk##*/}"
-  copy_startup_files "$scenario" "$volume"
-  copy_payload "$scenario" "$volume" TEST.MK ||
-    die "boot-check startup files do not fit: ${disk##*/}"
+  copy_scenario_files "$scenario" "$volume"
 
   run_guest "$id" "$volume" "$scenario/$conf"
   check_guest_pass "$volume" "$id"
@@ -653,9 +648,7 @@ run_memory_test () {
 
   volume="$(partition_volume "$disk")"
   reset_guest_logs "$volume"
-  copy_startup_files "$scenario" "$volume" yes
-  mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
-    die "memory test startup files do not fit: $id"
+  copy_scenario_files "$scenario" "$volume" yes
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
   check_guest_pass "$volume" "$id"
   verify_xms_test "$id" "$mode" "$emm"
@@ -687,9 +680,7 @@ run_setver_test () {
   volume="$(partition_volume "$disk")"
   reset_guest_logs "$volume"
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
-  copy_startup_files "$scenario" "$volume" yes
-  mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
-    die 'SETVER test startup files do not fit'
+  copy_scenario_files "$scenario" "$volume" yes
 
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
   check_guest_pass "$volume" "$id"
