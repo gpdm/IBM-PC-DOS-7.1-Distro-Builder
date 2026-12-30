@@ -17,5 +17,6 @@ t03xx: .SYMBOLIC
 t0311: .SYMBOLIC
     @echo [t0311] SYS C: on FAT32 must fail  >> $(TESTLOG)
     @A:\HARNESS\ROUTPUT.COM $(ARTIFACTS)\T0311.LOG A:\COMMAND.COM /C A:\ASSERTRS\SYSFAIL.BAT C:
+    @FIND "Not able to SYS to FAT32 file system" $(ARTIFACTS)\T0311.LOG > NUL
     @FIND "SYS failed as expected on C:" $(ARTIFACTS)\T0311.LOG > NUL
     @echo [t0311] PASSED  >> $(TESTLOG)
