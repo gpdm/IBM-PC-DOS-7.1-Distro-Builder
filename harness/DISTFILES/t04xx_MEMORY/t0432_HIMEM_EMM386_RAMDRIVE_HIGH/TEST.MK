@@ -36,8 +36,8 @@ t0432: .SYMBOLIC
     # Temporarily disabled due to a suspected false positive in XMSTEST.
     # The same behaviour occurs with the original IBM HIMEM.SYS.
     # See https://github.com/gpdm/IBM-PC-DOS-7.1-Distro-Builder/issues/2
-    #    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended with Length too long"
-    #    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended Base+Length too large"
+    #    CALL NFIND.BAT $(ARTIFACTS)\T0432.LOG "Move Extended with Length too long"
+    #    CALL NFIND.BAT $(ARTIFACTS)\T0432.LOG "Move Extended Base+Length too large"
     CALL NFIND.BAT $(ARTIFACTS)\T0432.LOG "Move Extended from Invalid Handle"
     CALL NFIND.BAT $(ARTIFACTS)\T0432.LOG "Move Extended overflowing end of Conventional"
     COMMAND.COM /C $(BOOT_DRIVE)\ASSERTRS\NORAMDRV.BAT >> $(ARTIFACTS)\T0432.LOG
