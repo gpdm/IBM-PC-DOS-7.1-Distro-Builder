@@ -15,6 +15,10 @@ IMAGE_DIR="$BUILD_DIR/images"
 SOURCES_FILE="$PROJECT_DIR/sources.conf"
 FILES_FILE="$PROJECT_DIR/files.conf"
 DISTFILES_DIR="$PROJECT_DIR/DISTFILES"
+LOG_DIR="$PROJECT_DIR/LOGS/BUILD"
+BUILD_LOG="$LOG_DIR/BUILD.LOG"
+ARTIFACT_DIR="$LOG_DIR/ARTIFACT"
+BUILD_MK="$PROJECT_DIR/harness/build/MAKEFILE"
 
 # Build option defaults are defined in lib/build/common.sh.
 # This builder does not compress executables yet.
@@ -114,6 +118,51 @@ apply_patches () {
   rm -f "$hex"
 }
 
+# Function: run_build
+# Perform the build stages in the order defined in harness/build/MAKEFILE.
+run_build () {
+  echo '[bld00xx] BUILD: Assemble PC DOS 7.1 payload'
+
+  echo '[bld001] Load source definitions'
+  load_sources
+  echo '[bld001] PASSED'
+
+  echo '[bld002] Fetch and verify source archives'
+  fetch_sources
+  echo '[bld002] PASSED'
+
+  echo '[bld003] Extract source archives'
+  extract_sources
+  echo '[bld003] PASSED'
+
+  echo '[bld004] Assemble, patch and publish DOS payload'
+  prepare_base_payload
+  echo '[bld004] PASSED'
+
+  # Later stages:
+  # load_files
+  # prepare_payload
+  # prepare_archive_manifest
+  # prepare_boot_sector
+  # build_images
+  # publish_images
+
+  echo "Extracted sources: $EXTRACTED_DIR"
+  echo "Payload: $PAYLOAD_DIR"
+
+  echo 'BUILD: run completed'
+}
+
+# Function: finish_build
+# Generate the optional report and clean up before releasing the shared lock.
+finish_build () {
+  local rc="$1"
+  generate_junit_report "$BUILD_LOG" "$BUILD_MK" || true
+  exit_function
+  release_lock
+  exit "$rc"
+}
+
 # -----------------------
 # Init
 # -----------------------
@@ -123,9 +172,11 @@ check_tools 7zz xxd patch deark
 acquire_lock
 check_metadata
 
-mkdir -p "$CACHE_DIR" "$EXTRACTED_DIR" "$PAYLOAD_DIR" "$IMAGE_DIR"
+mkdir -p "$CACHE_DIR" "$EXTRACTED_DIR" "$PAYLOAD_DIR" "$IMAGE_DIR" "$ARTIFACT_DIR"
+: > "$BUILD_LOG"
+rm -f "$LOG_DIR/BUILD.JUNIT.XML"
 STAGE_DIR="$(mktemp -d "$BUILD_DIR/stage.XXXXXX")"
-trap 'exit_function; release_lock' EXIT
+trap 'finish_build "$?"' EXIT
 
 OUTPUT_DIR="$STAGE_DIR/out"
 ARCHIVE_MANIFEST_FILE="$STAGE_DIR/archives.manifest.txt"
@@ -134,18 +185,6 @@ ARCHIVE_MANIFEST_FILE="$STAGE_DIR/archives.manifest.txt"
 # Main
 # -----------------------
 
-load_sources
-fetch_sources
-extract_sources
-prepare_base_payload
-
-# Later stages:
-# load_files
-# prepare_payload
-# prepare_archive_manifest
-# prepare_boot_sector
-# build_images
-# publish_images
-
-echo "Extracted sources: $EXTRACTED_DIR"
-echo "Payload: $PAYLOAD_DIR"
+# Capture the whole build in one pipeline, keeping the shared build state
+# in a single shell and waiting for tee before the EXIT trap runs.
+run_build 2>&1 | tee -a "$BUILD_LOG"
