@@ -621,12 +621,25 @@ verify_ramdrive_readback () {
   echo "RAMDrive binary readback verified: $id" | tee -a "$TEST_LOG"
 }
 
+# Function: reset_guest_logs
+# Clear the previous guest logs on the reused test volume.
+reset_guest_logs () {
+  local volume="$1" dir=LOGS/TEST
+
+  if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
+    echo "Removing previous test artifact: $dir"
+    mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
+      die "cannot clear previous test artifact attributes: $dir"
+    mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
+  fi
+}
+
 # Function: run_memory_test
 # Reboot the same FAT16 HDD with fresh startup files and guest test artifacts.
 run_memory_test () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t04xx_MEMORY/$2"
   local config="$scenario/CONFIG.SYS" mode=LOW ram=no emm=no
-  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
   if grep -qi '^DOS=HIGH' "$config"; then
     mode=HIGH
@@ -639,12 +652,7 @@ run_memory_test () {
   fi
 
   volume="$(partition_volume "$disk")"
-  if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
-    echo "Removing previous test artifact: $dir"
-    mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
-      die "cannot clear previous test artifact attributes: $dir"
-    mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
-  fi
+  reset_guest_logs "$volume"
   copy_startup_files "$scenario" "$volume" yes
   mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
     die "memory test startup files do not fit: $id"
@@ -674,15 +682,10 @@ run_memory_tests () {
 # Reuse the FAT16 system HDD prepared by the memory tests.
 run_setver_test () {
   local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
-  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
   volume="$(partition_volume "$disk")"
-  if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
-    echo "Removing previous test artifact: $dir"
-    mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
-      die "cannot clear previous test artifact attributes: $dir"
-    mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
-  fi
+  reset_guest_logs "$volume"
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
   copy_startup_files "$scenario" "$volume" yes
   mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
