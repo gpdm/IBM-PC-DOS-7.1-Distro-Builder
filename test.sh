@@ -222,7 +222,7 @@ copy_startup_files () {
   local scenario="$1" img="$2" overwrite="${3:-no}"
   local file dir
 
-  for file in CONFIG.SYS AUTOEXEC.BAT; do
+  for file in CONFIG.SYS AUTOEXEC.BAT TEST.BAT; do
     dir="$scenario"
     [ -f "$dir/$file" ] || dir="$HARNESS_DIR/DISTFILES"
     [ -f "$dir/$file" ] || die "missing startup file: $file (${scenario##*/})"
@@ -267,12 +267,12 @@ prepare_images () {
 
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
     copy_startup_files "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name"
-    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" TEST.MK TEST.BAT ||
+    copy_payload "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name" TEST.MK ||
       die "scenario files do not fit: $scenario"
   done
 
   copy_startup_files "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img"
-  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" TEST.MK TEST.BAT ||
+  copy_payload "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img" TEST.MK ||
     die 'baseline boot files do not fit'
 }
 
@@ -400,7 +400,7 @@ run_floppy_boot () {
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${img##*/}"
   copy_startup_files "$scenario" "$img"
-  copy_payload "$scenario" "$img" TEST.MK TEST.BAT ||
+  copy_payload "$scenario" "$img" TEST.MK ||
     die "boot-check startup files do not fit: ${img##*/}"
   run_guest "$id" "$img" "$scenario/$conf"
   check_guest_pass "$img" "$id"
@@ -541,7 +541,7 @@ run_hdd_boot () {
   copy_payload "$BOOT_PAYLOAD" "$volume" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${disk##*/}"
   copy_startup_files "$scenario" "$volume"
-  copy_payload "$scenario" "$volume" TEST.MK TEST.BAT ||
+  copy_payload "$scenario" "$volume" TEST.MK ||
     die "boot-check startup files do not fit: ${disk##*/}"
 
   run_guest "$id" "$volume" "$scenario/$conf"
@@ -632,7 +632,7 @@ run_memory_test () {
     fi
   done
   copy_startup_files "$scenario" "$volume" yes
-  mcopy -o -i "$volume" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
+  mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
     die "memory test startup files do not fit: $id"
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
   check_guest_pass "$volume" "$id"
@@ -673,7 +673,7 @@ run_setver_test () {
   done
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
   copy_startup_files "$scenario" "$volume" yes
-  mcopy -o -i "$volume" "$scenario/TEST.MK" "$scenario/TEST.BAT" :: ||
+  mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
     die 'SETVER test startup files do not fit'
 
   run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
