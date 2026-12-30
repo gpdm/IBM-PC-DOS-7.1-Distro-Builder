@@ -621,16 +621,14 @@ verify_ramdrive_readback () {
 # Reboot the same FAT16 HDD with fresh startup files and guest test artifacts.
 run_memory_test () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t04xx_MEMORY/$2"
-  local mode="$3" ram="$4" emm="$5" disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir
+  local mode="$3" ram="$4" emm="$5" disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
   volume="$(memory_volume "$disk")"
-  for dir in LOGS/TEST BACKUP RESTORED; do
-    if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
-      echo "Removing previous test artifact: $dir"
-      mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
-        die "cannot clear previous test artifact attributes: $dir"
-      mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
-    fi
-  done
+  if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
+    echo "Removing previous test artifact: $dir"
+    mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
+      die "cannot clear previous test artifact attributes: $dir"
+    mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
+  fi
   copy_startup_files "$scenario" "$volume" yes
   mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
     die "memory test startup files do not fit: $id"
@@ -660,17 +658,15 @@ run_memory_tests () {
 # Reuse the FAT16 system HDD prepared by the memory tests.
 run_setver_test () {
   local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
-  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume dir=LOGS/TEST
 
   volume="$(memory_volume "$disk")"
-  for dir in LOGS/TEST BACKUP RESTORED; do
-    if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
-      echo "Removing previous test artifact: $dir"
-      mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
-        die "cannot clear previous test artifact attributes: $dir"
-      mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
-    fi
-  done
+  if mdir -i "$volume" "::/$dir" > /dev/null 2>&1; then
+    echo "Removing previous test artifact: $dir"
+    mattrib -i "$volume" -/ -a -r -s "::/$dir" ||
+      die "cannot clear previous test artifact attributes: $dir"
+    mdeltree -i "$volume" "::/$dir" || die "cannot remove previous test artifact: $dir"
+  fi
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
   copy_startup_files "$scenario" "$volume" yes
   mcopy -o -i "$volume" "$scenario/TEST.MK" :: ||
