@@ -156,53 +156,54 @@ prepare_hdd_images () {
   echo "HDD image verification: PASSED" | tee -a "$log"
 }
 
+# Function: copy_distfile
+# Resolve local test payload files using the project-specific source layout.
+copy_distfile () {
+  local file="$1" out="$2" source
+
+  case "$file" in
+    ASSERTRS/*)
+      source="$HARNESS_DIR/test/asserters/${file##*/}"
+      ;;
+    HARNESS/*)
+      source="$HARNESS_DIR/test/helpers/${file##*/}"
+      ;;
+    *)
+      source="$DOS_PAYLOAD_DIR/$file"
+      ;;
+  esac
+
+  [ -s "$source" ] || die "missing file: $source"
+  cp "$source" "$out"
+}
+
 # Function: prepare_boot_payload
 # Build one ordered payload directly from the patched DOS files and test tools.
 prepare_boot_payload () {
-  local row file component member targets upx
+  local -a boot_files
 
-  PAYLOAD_FILES=()
-  SUPPORT_FILES=()
-  MEMORY_FILES=()
+  prepare_payload "$BOOT_PAYLOAD" 1440 boot support memory
 
-  for row in "${FILE_ROWS[@]}"; do
-    IFS='|' read -r file component member targets upx <<< "$row"
-    mkdir -p "$BOOT_PAYLOAD/$(dirname "$file")"
-    if [ "$component" != dist ]; then
-      extract "$component" "${member:-${file##*/}}" "$BOOT_PAYLOAD/$file"
-    elif [[ "$file" = ASSERTRS/* ]]; then
-      cp "$HARNESS_DIR/test/asserters/${file##*/}" "$BOOT_PAYLOAD/$file"
-    elif [ "$file" = HARNESS/FDISK.SCR ]; then
-      cp "$HARNESS_DIR/test/helpers/FDISK.SCR" "$BOOT_PAYLOAD/$file"
-    elif [ "$file" = HARNESS/DISKWIPE.DBG ]; then
-      cp "$HARNESS_DIR/test/helpers/diskwipe.dbg" "$BOOT_PAYLOAD/$file"
-    elif [ "$file" = HARNESS/RAMTEST.BAT ] || [ "$file" = HARNESS/FINDRAM.BAT ]; then
-      cp "$HARNESS_DIR/test/helpers/${file##*/}" "$BOOT_PAYLOAD/$file"
-    else
-      [ -s "$DOS_PAYLOAD_DIR/$file" ] || die "missing patched DOS file: $file"
-      cp "$DOS_PAYLOAD_DIR/$file" "$BOOT_PAYLOAD/$file"
-    fi
-    if targets_match "$targets" boot support; then
-      PAYLOAD_FILES+=("$file")
-    fi
-    if targets_match "$targets" support; then
-      SUPPORT_FILES+=("$file")
-    fi
-    if targets_match "$targets" memory; then
-      MEMORY_FILES+=("$file")
-    fi
-  done
+  select_payload_files boot support
+  boot_files=("${SELECTED_FILES[@]}")
 
-  [ "${PAYLOAD_FILES[0]}" = IBMBIO.COM ] &&
-    [ "${PAYLOAD_FILES[1]}" = IBMDOS.COM ] &&
-    [ "${PAYLOAD_FILES[2]}" = COMMAND.COM ] || die 'wrong IBM boot file order'
+  select_payload_files support
+  SUPPORT_FILES=("${SELECTED_FILES[@]}")
+
+  select_payload_files memory
+  MEMORY_FILES=("${SELECTED_FILES[@]}")
+
+  [ "${boot_files[0]}" = IBMBIO.COM ] &&
+    [ "${boot_files[1]}" = IBMDOS.COM ] &&
+    [ "${boot_files[2]}" = COMMAND.COM ] ||
+    die 'wrong IBM boot file order'
 
   # The first two physical root entries must be the IBM system files.
   copy_payload "$BOOT_PAYLOAD" "$IMAGE_DIR/t0001_BOOT.img" IBMBIO.COM IBMDOS.COM ||
     die 'boot system files do not fit'
   mlabel -i "$IMAGE_DIR/t0001_BOOT.img" ::PCDOS71 ||
     die 'cannot label t0001_BOOT.img'
-  copy_payload "$BOOT_PAYLOAD" "$IMAGE_DIR/t0001_BOOT.img" "${PAYLOAD_FILES[@]:2}" ||
+  copy_payload "$BOOT_PAYLOAD" "$IMAGE_DIR/t0001_BOOT.img" "${boot_files[@]:2}" ||
     die 'boot floppy payload does not fit'
   mattrib -i "$IMAGE_DIR/t0001_BOOT.img" +h +s +r ::IBMBIO.COM ::IBMDOS.COM
 }
