@@ -120,11 +120,12 @@ apply_patches () {
 
 parse_args "$@"
 check_tools 7zz xxd patch deark
+acquire_lock
 check_metadata
 
 mkdir -p "$CACHE_DIR" "$EXTRACTED_DIR" "$PAYLOAD_DIR" "$IMAGE_DIR"
 STAGE_DIR="$(mktemp -d "$BUILD_DIR/stage.XXXXXX")"
-trap exit_function EXIT
+trap 'exit_function; release_lock' EXIT
 
 OUTPUT_DIR="$STAGE_DIR/out"
 ARCHIVE_MANIFEST_FILE="$STAGE_DIR/archives.manifest.txt"

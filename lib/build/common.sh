@@ -23,10 +23,13 @@
 # Set during workspace initialization:
 #   STAGE_DIR, OUTPUT_DIR, ARCHIVE_MANIFEST_FILE
 #
+# Optional concurrency lock override (default: /tmp/.<PROJECT_NAME>.LOCK):
+#   LOCK_FILE
+#
 # Library-managed variables:
 #   UPX, DIFF (when diff is requested), PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.5"
+BUILD_LIB_COMMON__VER="0.3.6"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -36,6 +39,54 @@ declare -p UPX_SELECTION >/dev/null 2>&1 || UPX_SELECTION=()
 CLEAN_METADATA="${CLEAN_METADATA:-ask}"
 BUILD_HFE="${BUILD_HFE:-no}"
 BUILD_KRYOFLUX="${BUILD_KRYOFLUX:-no}"
+
+# Concurrency lock, shared by build.sh and test.sh.
+# Keep it outside the repository and serialize only this project.
+LOCK_FILE="${LOCK_FILE:-/tmp/.${PROJECT_NAME}.LOCK}"
+LOCK_NOTIFY_INTERVAL=15
+LOCK_HELD=0
+
+# Function: release_lock
+# Release the lock only when this process holds it.
+release_lock () {
+  if (( LOCK_HELD == 1 )); then
+    LOCK_HELD=0
+    rm -f "${LOCK_FILE}"
+  fi
+  return 0
+}
+
+# Function: acquire_lock
+# Wait for an existing build or test and recover stale locks.
+acquire_lock () {
+  local waited=0
+  local owner
+
+  while true; do
+    # atomic create, fails if the lock file already exists
+    if ( set -o noclobber; echo "$$ $( basename "$0" ) $( date )" > "${LOCK_FILE}" ) 2>/dev/null; then
+      LOCK_HELD=1
+      trap 'release_lock' EXIT
+      trap 'exit 130' INT TERM HUP
+      return 0
+    fi
+
+    # drop a stale lock whose owning process no longer exists
+    owner=$( awk 'NR==1 { print $1 }' "${LOCK_FILE}" 2>/dev/null || true )
+    if [ -n "${owner}" ] && ! kill -0 "${owner}" 2>/dev/null; then
+      echo "Removing stale lock of no longer running process ${owner} ..."
+      rm -f "${LOCK_FILE}"
+      continue
+    fi
+
+    if (( waited % LOCK_NOTIFY_INTERVAL == 0 )); then
+      echo "A concurrent build/test process is still running, waiting for it to complete ..."
+    fi
+
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
+}
 
 # Function: die
 # Print a fatal error and stop the build.
