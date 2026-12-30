@@ -1,0 +1,4 @@
+@ECHO OFF
+%BOOT_DRIVE%
+CD \
+WMAKE -f TEST.MK test
