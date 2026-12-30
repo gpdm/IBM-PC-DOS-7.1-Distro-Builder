@@ -21,10 +21,10 @@ t0401: .SYMBOLIC
     MEM /C >> $(ARTIFACTS)\T0401.LOG
     FIND "HIMEM" $(ARTIFACTS)\T0401.LOG > NUL
     FIND "The high memory area is available." $(ARTIFACTS)\T0401.LOG > NUL
-    CALL NFIND.BAT "EMM386" $(ARTIFACTS)\T0401.LOG
-# HITEST checks basic XMS functionality, including HMA allocation.
-# Allocation is expected to fail when the HMA is already in use.
-# Only XMS driver detection is asserted; other results are informational.
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "EMM386"
+    # HITEST checks basic XMS functionality, including HMA allocation.
+    # Allocation is expected to fail when the HMA is already in use.
+    # Only XMS driver detection is asserted; other results are informational.
     HITEST.COM >> $(ARTIFACTS)\T0401.LOG
     FIND "is Installed" $(ARTIFACTS)\T0401.LOG > NUL
     XMSTEST.EXE >> $(ARTIFACTS)\T0401.LOG
@@ -33,12 +33,12 @@ t0401: .SYMBOLIC
     FIND "Try Moves from Wrap Area" $(ARTIFACTS)\T0401.LOG > NUL
     FIND "XMM Test Completed" $(ARTIFACTS)\T0401.LOG > NUL
     FIND "Got HMA with Request of" $(ARTIFACTS)\T0401.LOG > NUL
-    CALL NFIND.BAT "Error Code" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Comparison Failed" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Unexpected success" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Move Extended with Odd Length" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Move Extended with Length too long" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Move Extended Base+Length too large" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Move Extended from Invalid Handle" $(ARTIFACTS)\T0401.LOG
-    CALL NFIND.BAT "Move Extended overflowing end of Conventional" $(ARTIFACTS)\T0401.LOG
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Error Code"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Comparison Failed"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Unexpected success"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended with Odd Length"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended with Length too long"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended Base+Length too large"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended from Invalid Handle"
+    CALL NFIND.BAT $(ARTIFACTS)\T0401.LOG "Move Extended overflowing end of Conventional"
     @echo [t0401] PASSED >> $(TESTLOG)
