@@ -19,7 +19,7 @@ t0421: .SYMBOLIC
     VER > $(ARTIFACTS)\T0421.LOG
     FIND "7.1" $(ARTIFACTS)\T0421.LOG > NUL
     MEM /C >> $(ARTIFACTS)\T0421.LOG
-    FIND "HIMEM" $(ARTIFACTS)\T0421.LOG > NUL
+    FIND "HIMEM" $(ARTIFACTS)\T0421.LOG | FIND "3,264" > NUL
     FIND "The high memory area is available." $(ARTIFACTS)\T0421.LOG > NUL
     FIND "EMM386" $(ARTIFACTS)\T0421.LOG > NUL
     # HITEST checks basic XMS functionality, including HMA allocation.
