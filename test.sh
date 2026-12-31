@@ -276,15 +276,72 @@ read_mbr () {
   esac
 }
 
+# Function: read_fat_type
+# Determine the FAT type from the BPB data cluster count.
+# Parameters:
+# - $1: Image path
+# - $2: Partition byte offset
+read_fat_type () {
+  local img="$1" offset="$2" raw
+  local bpb=()
+  local bps spc reserved fats root_entries total_sectors fat_sectors
+  local root_sectors data_sectors clusters
+
+  raw="$(od -An -v -tu1 -j "$((offset + 11))" -N 29 "$img")" || return 1
+  [ -n "$raw" ] || return 1
+  read -r -a bpb <<< "${raw//$'\n'/ }"
+  [ "${#bpb[@]}" -eq 29 ] || return 1
+
+  # Decode the little-endian BPB fields, starting at byte 11.
+  bps=$((bpb[0] + (bpb[1] << 8)))
+  spc=${bpb[2]}
+  reserved=$((bpb[3] + (bpb[4] << 8)))
+  fats=${bpb[5]}
+  root_entries=$((bpb[6] + (bpb[7] << 8)))
+  total_sectors=$((bpb[8] + (bpb[9] << 8)))
+  fat_sectors=$((bpb[11] + (bpb[12] << 8)))
+
+  if [ "$total_sectors" -eq 0 ]; then
+    total_sectors=$((bpb[21] + (bpb[22] << 8) + (bpb[23] << 16) + (bpb[24] << 24)))
+  fi
+  if [ "$fat_sectors" -eq 0 ]; then
+    fat_sectors=$((bpb[25] + (bpb[26] << 8) + (bpb[27] << 16) + (bpb[28] << 24)))
+  fi
+
+  case "$bps" in
+    512|1024|2048|4096) ;;
+    *) return 1 ;;
+  esac
+  case "$spc" in
+    1|2|4|8|16|32|64|128) ;;
+    *) return 1 ;;
+  esac
+  [ "$reserved" -gt 0 ] && [ "$fats" -gt 0 ] &&
+    [ "$total_sectors" -gt 0 ] && [ "$fat_sectors" -gt 0 ] || return 1
+
+  root_sectors=$(((root_entries * 32 + bps - 1) / bps))
+  data_sectors=$((total_sectors - reserved - fats * fat_sectors - root_sectors))
+  [ "$data_sectors" -ge "$spc" ] || return 1
+  clusters=$((data_sectors / spc))
+
+  if [ "$clusters" -lt 4085 ]; then
+    echo 12
+  elif [ "$clusters" -lt 65525 ]; then
+    echo 16
+  else
+    echo 32
+  fi
+}
+
 # Function: verify_hdd_image
-# Check the image size, partition type and access to formatted volumes.
+# Check image size, partition type, actual FAT type and access to formatted volumes.
 # Parameters:
 # - $1: Image path
 # - $2: CHS geometry
 # - $3: Filesystem (none, 16 or 32)
 verify_hdd_image () {
   local img="$1" chs="$2" fat="$3"
-  local cylinders heads sectors
+  local cylinders heads sectors actual_fat
 
   IFS=',' read -r cylinders heads sectors <<< "$chs"
   [ -f "$img" ] || die "missing image: ${img##*/}"
@@ -294,6 +351,11 @@ verify_hdd_image () {
   [ "$MBR_KIND" = "$fat" ] ||
     die "unexpected partition type in ${img##*/}: $MBR_TYPE"
   [ "$fat" != none ] || return 0
+
+  actual_fat="$(read_fat_type "$img" "$MBR_OFFSET")" ||
+    die "cannot determine FAT type: ${img##*/}"
+  [ "$actual_fat" = "$fat" ] ||
+    die "unexpected filesystem in ${img##*/}: FAT${actual_fat}, expected FAT${fat}"
 
   printf 'drive t: file="%s" partition=1\n' "$img" > "$TEST_DIR/mtoolsrc"
   MTOOLSRC="$TEST_DIR/mtoolsrc" mdir t: > /dev/null || die "cannot access image: ${img##*/}"
