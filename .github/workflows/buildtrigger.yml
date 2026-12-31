@@ -2,12 +2,14 @@ name: Trigger Private CI
 
 on:
   push:
+    workflow_dispatch:
     branches:
       - '**'
     paths:
       - 'DISTFILES/**'
       - 'files.conf'
       - 'sources.conf'
+      - 'harness/DISTFILES/**
 
 permissions: {}
 
