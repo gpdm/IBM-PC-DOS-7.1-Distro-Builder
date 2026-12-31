@@ -1,0 +1,83 @@
+IBM PC DOS 7.1 Distribution Builder
+Third Party Notices
+
+This repository provides a build framework, test harness and binary patches.
+The original IBM software and third party test utilities are not distributed
+with the repository. They are obtained separately by the build and test
+scripts for local use.
+
+Exact archive names, versions, source URLs, checksums and recorded licensing
+information are maintained in sources.conf and harness/sources.conf.
+The terms and copyright notices supplied with the original packages apply.
+This file identifies the components and does not replace their original
+license texts or grant any additional rights to redistribute them.
+
+BUILD INPUTS (sources.conf)
+
+IBM PC DOS 2000
+  Source ID: pcdos2000
+  Version: IBM PC DOS 2000
+  License: Proprietary IBM software
+  Use: Base DOS distribution.
+
+IBM ServerGuide Scripting Toolkit
+  Source ID: ibm_sgtk
+  Version: 1.3.07
+  License: Proprietary IBM software
+  Use: PC DOS 7.1 components overlaid on the PC DOS 2000 base.
+
+The resulting DOS payload includes modified IBM binaries. The published
+patches do not constitute a licence to use or redistribute IBM software.
+
+TEST UTILITIES (harness/sources.conf)
+
+Open Watcom
+  Source ID: wmake
+  Version: 1.9
+  Tools: WMAKE.EXE and the accompanying DOS4GW.EXE
+  License: Sybase Open Watcom Public License 1.0 (Open Watcom)
+  For the accompanying DOS/4GW runtime, refer to the original package's
+  licensing notices for the applicable terms.
+  Use: Execute the DOS regression test makefiles.
+
+Microsoft XMS 2.0 test utilities
+  Source ID: xms20
+  Version: Microsoft XMS 2.0
+  Tools: HITEST.COM and TEST.EXE (installed locally as XMSTEST.EXE)
+  License: Proprietary Microsoft software, as recorded in the source table
+  Use: Memory management and XMS regression tests.
+
+Dunfield REDIRECT utilities
+  Source ID: redirect
+  Version: Not specified in the source table
+  Tools: RERROR.COM and ROUTPUT.COM
+  License: Freeware for personal use, as recorded in the source table
+  Use: Capture DOS command output during testing.
+
+FINDDISK
+  Source ID: finddisk
+  Version: 2005-03-23a
+  Tool: FINDDISK.COM
+  License: Public domain
+  Use: Detect the RAM disk during memory tests.
+
+DONUTS
+  Source ID: donuts
+  Version: 0.11
+  Tool: BOOTDRV.COM
+  License: MIT, as recorded in the source table
+  Use: Identify the boot drive in the DOS test environment.
+
+FDAPM
+  Source ID: fdapm
+  Version: 2009sep11
+  Tool: FDAPM.COM
+  License: GNU General Public License version 2, as recorded in the source
+           table; refer to the upstream package for the precise terms.
+  Use: Reboot and shut down the DOS test environment.
+
+TRADEMARKS
+
+IBM, PC DOS and ServerGuide are names belonging to their respective owners.
+This is an independent project, not affiliated with or endorsed by IBM.
+Other names and trademarks belong to their respective owners.
