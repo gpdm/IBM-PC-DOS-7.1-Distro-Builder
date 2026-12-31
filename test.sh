@@ -536,7 +536,8 @@ run_fat32_format_sys () {
 }
 
 # Function: run_hdd_boot
-# Boot the actual HDD transfer result without its donor; inject only test tools.
+# Boot the actual HDD transfer result without its donor; inject only test tools before boot.
+# After the boot check, install the DOS payload for subsequent tests.
 run_hdd_boot () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
   local disk="$IMAGE_DIR/$3" conf="$4"
@@ -551,6 +552,11 @@ run_hdd_boot () {
 
   run_guest "$id" "$volume" "$scenario/$conf"
   check_guest_pass "$volume" "$id"
+
+  mmd -i "$volume" ::DOS || die "cannot create DOS directory: ${disk##*/}"
+  mcopy -s -i "$volume" "$DOS_PAYLOAD_DIR"/* ::DOS/ ||
+    die "cannot copy DOS payload: ${disk##*/}"
+
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
@@ -573,7 +579,7 @@ partition_volume () {
 
 # Function: prepare_memory_hdd
 # Reuse the FAT16 system HDD already verified by t0222.
-# Its support tools are present; add the memory tools and actual DOS payload once.
+# The support tools and DOS payload are present; add only the memory tools.
 prepare_memory_hdd () {
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume file
   volume="$(partition_volume "$disk")"
@@ -584,9 +590,6 @@ prepare_memory_hdd () {
     mcopy -o -i "$volume" "$BOOT_PAYLOAD/$file" "::$file" ||
       die "cannot copy memory test tool: $file"
   done
-  mmd -i "$volume" ::DOS || die 'cannot create C:\DOS on memory test HDD'
-  mcopy -s -i "$volume" "$DOS_PAYLOAD_DIR"/* ::DOS/ ||
-    die 'cannot copy DOS payload onto memory test HDD'
 }
 
 # Function: verify_xms_test
@@ -683,7 +686,7 @@ run_memory_tests () {
 }
 
 # Function: run_setver_test
-# Reuse the FAT16 system HDD prepared by the memory tests.
+# Reuse the FAT16 system HDD prepared by t0222.
 run_setver_test () {
   local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
