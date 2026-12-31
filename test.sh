@@ -643,8 +643,7 @@ run_partition_phase () {
 run_format_phase () {
   local id="$1" boot="$2" conf="$3"
 
-  printf 'FORMAT\r\n' > "$TEST_DIR/RUNFMT.TAG"
-  mcopy -i "$boot" "$TEST_DIR/RUNFMT.TAG" ::RUNFMT.TAG
+  printf 'FORMAT\r\n' | mcopy -i "$boot" - ::RUNFMT.TAG
   run_guest "$id" "$boot" "$conf"
   check_guest_pass "$boot" "$id"
 }
