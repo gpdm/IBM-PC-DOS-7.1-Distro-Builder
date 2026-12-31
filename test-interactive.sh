@@ -17,14 +17,6 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 HARNESS_DIR="$PROJECT_DIR/harness"
-IMAGE_DIR="$PROJECT_DIR/BUILD/test/images"
-DOSBOX_BIN=${DOSBOX_BIN:-/Applications/DOSBox-X.app/Contents/MacOS/dosbox-x}
-
-[ -d "$IMAGE_DIR" ] || {
-  echo "ERROR: test images missing. Run test.sh first." >&2
-  exit 1
-}
-
 echo "Available test cases:"
 echo
 for scenario in "$HARNESS_DIR"/DISTFILES/t??xx_*/t????_*; do
@@ -44,19 +36,4 @@ done
 echo
 read -r -p "Test ID (e.g. t0201): " id
 
-for conf in "$HARNESS_DIR"/DISTFILES/t??xx_*/"${id}"_*/"${id}"_dosbox*.conf; do
-  [ -f "$conf" ] || continue
-
-  # For FAT16 partitioning, use the config without automated keystrokes.
-  case "$conf" in
-    *-fdisk.conf) continue ;;
-  esac
-
-  echo "Loading $id in DOSBox-X ..."
-  echo "Use F5 or F8 during boot to bypass or step through the guest startup."
-  cd "$IMAGE_DIR"
-  exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" -set "cpu turbo=false" -set "cpu turbo stop on key=false" -set "cycles=10000"
-done
-
-echo "ERROR: unknown test case: $id" >&2
-exit 1
+exec "$PROJECT_DIR/test.sh" --interactive "$id"

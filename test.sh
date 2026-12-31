@@ -36,6 +36,7 @@ HARNESS_DIR="$PROJECT_DIR/harness"
 TEST_MK="$HARNESS_DIR/test/TEST.MK"
 SOURCES_FILE="$HARNESS_DIR/sources.conf"
 FILES_FILE="$HARNESS_DIR/files.conf"
+TESTS_FILE="$HARNESS_DIR/tests.conf"
 DOS_PAYLOAD_DIR="${DOS_PAYLOAD_DIR:-$BUILD_DIR/payload}"
 TEST_TIMEOUT="${TEST_TIMEOUT:-600}"
 BOOT_DONOR_IMAGE="${BOOT_DONOR_IMAGE:-$BUILD_DIR/extracted/pcdos2000/IMAGES/PCDOS_1.DSK}"
@@ -47,12 +48,166 @@ UPX_MODE=NO
 
 PINS=()
 FILE_ROWS=()
+TEST_ROWS=()
+TEST_ORDER=""
+SELECTED_TESTS=""
+INTERACTIVE_TEST=""
+MEMORY_HDD_PREPARED=no
 
 source "$PROJECT_DIR/lib/build/common.sh"
 
 # -----------------------
 # Functions
 # -----------------------
+
+# Function: usage
+# Show the test-specific option alongside the common options.
+usage () {
+  cat <<'USAGE'
+Usage: ./test.sh [--interactive tXXXX] [--refresh | --no-refresh]
+                 [--clean-metadata | --no-clean-metadata]
+       ./test.sh --version
+       ./test.sh --help
+
+  --interactive tXXXX  Run only the selected test and its precursors.
+                       Precursors run automatically; the selected test runs interactively.
+  --refresh            Download all source archives again without asking.
+  --no-refresh         Reuse verified cached archives; download missing or invalid ones.
+  --clean-metadata     Delete macOS metadata files without asking.
+  --no-clean-metadata  Abort if macOS metadata files are found.
+  --version            Display the test framework version.
+  --help               Display this help.
+USAGE
+}
+
+# Function: parse_test_args
+# Extract the project-specific interactive option; retain the common parser.
+parse_test_args () {
+  local common_args=()
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --interactive)
+        [ -z "$INTERACTIVE_TEST" ] || die 'duplicate --interactive option'
+        [ "$#" -ge 2 ] || die '--interactive requires a test ID'
+        [[ "$2" =~ ^t[0-9]{4}$ ]] || die "invalid test ID: $2"
+        INTERACTIVE_TEST="$2"
+        shift
+        ;;
+      *) common_args+=("$1") ;;
+    esac
+    shift
+  done
+
+  parse_args ${common_args[@]+"${common_args[@]}"}
+}
+
+# Function: register_case
+# Collect the existing runner order without executing the tests.
+register_case () {
+  TEST_ORDER="$TEST_ORDER $1"
+}
+
+# Function: load_tests
+# Load the precursor table and require its order to match the test runners.
+# Dependencies must refer to earlier entries, so cycles are not possible.
+load_tests () {
+  local line id precursors dep known=""
+  local deps=()
+
+  [ -f "$TESTS_FILE" ] || die "missing test table: $TESTS_FILE"
+  run_tests register_case
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      ''|\#*) continue ;;
+    esac
+
+    [[ "$line" == *"|"* && "${line#*|}" != *"|"* ]] || die "invalid test row: $line"
+    IFS='|' read -r id precursors <<< "$line"
+    [[ "$id" =~ ^t[0-9]{4}$ ]] || die "invalid test ID: $id"
+    case "$known " in
+      *" $id "*) die "duplicate test ID: $id" ;;
+    esac
+
+    if [ -n "$precursors" ]; then
+      [[ "$precursors" =~ ^t[0-9]{4}(,t[0-9]{4})*$ ]] || die "invalid precursors: $line"
+      IFS=, read -r -a deps <<< "$precursors"
+      for dep in "${deps[@]}"; do
+        case "$known " in
+          *" $dep "*) ;;
+          *) die "unknown or out-of-order precursor: $id requires $dep" ;;
+        esac
+      done
+    fi
+
+    TEST_ROWS+=("$line")
+    known="$known $id"
+  done < "$TESTS_FILE"
+
+  [ "$known" = "$TEST_ORDER" ] || die 'test table does not match the registered test order'
+}
+
+# Function: test_selected
+test_selected () {
+  case "$SELECTED_TESTS " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Function: select_tests
+# Resolve transitive precursors in reverse order; execute in normal order.
+select_tests () {
+  local i row id precursors dep
+  local deps=()
+
+  if [ -z "$INTERACTIVE_TEST" ]; then
+    SELECTED_TESTS="$TEST_ORDER"
+    return
+  fi
+
+  case "$TEST_ORDER " in
+    *" $INTERACTIVE_TEST "*) ;;
+    *) die "unknown test case: $INTERACTIVE_TEST" ;;
+  esac
+  SELECTED_TESTS=" $INTERACTIVE_TEST"
+
+  for ((i=${#TEST_ROWS[@]}-1; i>=0; i--)); do
+    IFS='|' read -r id precursors <<< "${TEST_ROWS[i]}"
+    if test_selected "$id" && [ -n "$precursors" ]; then
+      IFS=, read -r -a deps <<< "$precursors"
+      for dep in "${deps[@]}"; do
+        if ! test_selected "$dep"; then
+          SELECTED_TESTS="$SELECTED_TESTS $dep"
+        fi
+      done
+    fi
+  done
+
+  printf 'Interactive test plan:'
+  for row in "${TEST_ROWS[@]}"; do
+    IFS='|' read -r id _ <<< "$row"
+    if test_selected "$id"; then
+      printf ' %s' "$id"
+    fi
+  done
+  printf '\n'
+}
+
+# Function: run_case
+# Keep explicitly disabled tests visible to the existing JUnit reporter.
+run_case () {
+  local id="$1" runner="$2"
+  shift 2
+
+  if test_selected "$id"; then
+    "$runner" "$id" "$@"
+  else
+    echo "[$id] DISABLED" | tee -a "$TEST_LOG"
+  fi
+}
 
 # Function: prepare_floppy_images
 # Create the boot floppy and the FORMAT /S and SYS test targets.
@@ -232,7 +387,8 @@ prepare_boot_payload () {
 # Reused volumes require explicit overwrite, as before.
 copy_scenario_files () {
   local scenario="$1" img="$2" overwrite="${3:-no}"
-  local file dir
+  local file dir id="${scenario##*/}"
+  id="${id%%_*}"
 
   for file in CONFIG.SYS AUTOEXEC.BAT TEST.BAT TEST.MK; do
     dir="$scenario"
@@ -240,7 +396,21 @@ copy_scenario_files () {
       dir="$HARNESS_DIR/DISTFILES"
     fi
     [ -f "$dir/$file" ] || die "missing scenario file: $file (${scenario##*/})"
-    if [ "$overwrite" = yes ]; then
+    if [ "$file" = AUTOEXEC.BAT ] && [ "$INTERACTIVE_TEST" = "$id" ]; then
+      {
+        sed '/^:REBOOT[[:space:]]*$/,$d' "$dir/$file" &&
+          printf '%s\r\n' ':REBOOT' \
+            "ECHO Test $id is running in interactive mode, automatic shutdown is disabled." \
+            'ECHO.' \
+            'ECHO ... run "TEST.BAT" to rerun tests' \
+            'ECHO ... check logs in %BOOT_DRIVE%\LOGS' \
+            'ECHO ... run "FDAPM POWEROFF" to exit when done' \
+            'ECHO.' \
+            'PROMPT [INTERACTIVE MODE] $P$G' \
+            ':END'
+      } | mcopy -o -i "$img" - "::$file" ||
+        die "cannot copy interactive scenario file: $file ($id)"
+    elif [ "$overwrite" = yes ]; then
       mcopy -o -i "$img" "$dir/$file" "::$file" ||
         die "cannot copy scenario file: $file (${scenario##*/})"
     else
@@ -290,6 +460,17 @@ prepare_images () {
 # Return to the caller even on failure so the guest logs can be collected.
 run_dosbox () {
   local conf="$1" pid started="$SECONDS"
+
+  if [ -n "$INTERACTIVE_TEST" ] && [ "$INTERACTIVE_TEST" = "${2:-}" ]; then
+    echo "Use F5 or F8 during boot to bypass or step through the guest startup."
+    (
+      cd "$IMAGE_DIR"
+      exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" \
+        -set "cpu turbo=false" -set "cpu turbo stop on key=false" -set "cycles=10000"
+    )
+    return $?
+  fi
+
   (
     cd "$IMAGE_DIR"
     exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" > /dev/null 2>&1
@@ -332,7 +513,7 @@ collect_guest_logs () {
 run_guest () {
   local id="$1" img="$2" conf="$3" rc=0
   echo "Dispatching $id to DOSBox-X ..." | tee -a "$TEST_LOG"
-  run_dosbox "$conf" || rc=$?
+  run_dosbox "$conf" "$id" || rc=$?
   collect_guest_logs "$img" "$id"
   [ "$rc" -eq 0 ] || die "DOSBox-X failed: $id"
 }
@@ -401,6 +582,19 @@ verify_partition () {
     [ "$MBR_ACTIVE" = 80 ] ||
       die "primary partition is not active: ${disk##*/}"
   fi
+}
+
+# Function: run_floppy_test
+# Run the donor floppy and verify the transfer target when present.
+run_floppy_test () {
+  local id="$1" boot="$IMAGE_DIR/$2" scenario="$HARNESS_DIR/DISTFILES/$3"
+
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$boot" "$id"
+  if [ -n "${4:-}" ]; then
+    verify_system_files "$IMAGE_DIR/$4" floppy
+  fi
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_floppy_boot
@@ -503,13 +697,13 @@ run_fat32_format () {
 # Function: run_fat32_sys
 # Confirm SYS rejects FAT32 without transferring any system files.
 run_fat32_sys () {
-  local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0311_SYS"
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0311_SYS"
   local boot="$IMAGE_DIR/t0311_HD_SYS_BOOT.img"
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
   local file
 
-  run_guest t0311 "$boot" "$scenario/t0311_dosbox.conf"
-  check_guest_pass "$boot" t0311
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
 
   for file in IBMBIO.COM IBMDOS.COM COMMAND.COM; do
@@ -518,21 +712,21 @@ run_fat32_sys () {
     fi
     echo "System file absent as expected: ${disk##*/}: $file" | tee -a "$TEST_LOG"
   done
-  echo '[t0311] PASSED' | tee -a "$TEST_LOG"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_fat32_format_sys
 # Transfer the system via FORMAT32 /Q /S and verify the binary readbacks.
 run_fat32_format_sys () {
-  local scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0321_FORMAT32_SYS"
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0321_FORMAT32_SYS"
   local boot="$IMAGE_DIR/t0321_HD_FORMAT32_SYS_BOOT.img"
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
 
-  run_guest t0321 "$boot" "$scenario/t0321_dosbox.conf"
-  check_guest_pass "$boot" t0321
+  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
   verify_system_files "$disk" hd
-  echo '[t0321] PASSED' | tee -a "$TEST_LOG"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_hdd_boot
@@ -660,6 +854,11 @@ run_memory_test () {
     emm=yes
   fi
 
+  if [ "$MEMORY_HDD_PREPARED" = no ]; then
+    prepare_memory_hdd
+    MEMORY_HDD_PREPARED=yes
+  fi
+
   volume="$(partition_volume "$disk")"
   reset_guest_logs "$volume"
   copy_scenario_files "$scenario" "$volume" yes
@@ -674,21 +873,22 @@ run_memory_test () {
 
 # Function: run_memory_tests
 run_memory_tests () {
-  prepare_memory_hdd
-  run_memory_test t0401 t0401_HIMEM_LOW
-  run_memory_test t0402 t0402_HIMEM_HIGH
-  run_memory_test t0411 t0411_HIMEM_RAMDRIVE_LOW
-  run_memory_test t0412 t0412_HIMEM_RAMDRIVE_HIGH
-  run_memory_test t0421 t0421_HIMEM_EMM386_LOW
-  run_memory_test t0422 t0422_HIMEM_EMM386_HIGH
-  run_memory_test t0431 t0431_HIMEM_EMM386_RAMDRIVE_LOW
-  run_memory_test t0432 t0432_HIMEM_EMM386_RAMDRIVE_HIGH
+  local action="$1"
+
+  "$action" t0401 run_memory_test t0401_HIMEM_LOW
+  "$action" t0402 run_memory_test t0402_HIMEM_HIGH
+  "$action" t0411 run_memory_test t0411_HIMEM_RAMDRIVE_LOW
+  "$action" t0412 run_memory_test t0412_HIMEM_RAMDRIVE_HIGH
+  "$action" t0421 run_memory_test t0421_HIMEM_EMM386_LOW
+  "$action" t0422 run_memory_test t0422_HIMEM_EMM386_HIGH
+  "$action" t0431 run_memory_test t0431_HIMEM_EMM386_RAMDRIVE_LOW
+  "$action" t0432 run_memory_test t0432_HIMEM_EMM386_RAMDRIVE_HIGH
 }
 
 # Function: run_setver_test
 # Reuse the FAT16 system HDD prepared by t0222.
 run_setver_test () {
-  local id=t0501 scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
   volume="$(partition_volume "$disk")"
@@ -711,56 +911,48 @@ finish_tests () {
 }
 
 # Function: run_tests
-# Execute the test groups in the order defined by harness/test/TEST.MK.
+# Use the same ordered runner list to register cases and to execute them.
 run_tests () {
-  run_guest t0001 "$IMAGE_DIR/t0001_BOOT.img" \
-    "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT/t0001_dosbox.conf"
-  check_guest_pass "$IMAGE_DIR/t0001_BOOT.img" t0001
-  echo '[t0001] PASSED' | tee -a "$TEST_LOG"
+  local action="${1:-run_case}"
 
-  run_guest t0101 "$IMAGE_DIR/t0101_FLOPPY_FORMAT_BOOT.img" \
-    "$HARNESS_DIR/DISTFILES/t01xx_FLOPPY/t0101_FORMAT/t0101_dosbox.conf"
-  check_guest_pass "$IMAGE_DIR/t0101_FLOPPY_FORMAT_BOOT.img" t0101
-  verify_system_files "$IMAGE_DIR/t0101_FLOPPY_FORMAT_TARGET.img" floppy
-  echo '[t0101] PASSED' | tee -a "$TEST_LOG"
+  "$action" t0001 run_floppy_test t0001_BOOT.img t00xx_BOOT/t0001_BOOT
+  "$action" t0101 run_floppy_test t0101_FLOPPY_FORMAT_BOOT.img \
+    t01xx_FLOPPY/t0101_FORMAT t0101_FLOPPY_FORMAT_TARGET.img
+  "$action" t0111 run_floppy_test t0111_FLOPPY_SYS_BOOT.img \
+    t01xx_FLOPPY/t0111_SYS t0111_FLOPPY_SYS_TARGET.img
 
-  run_guest t0111 "$IMAGE_DIR/t0111_FLOPPY_SYS_BOOT.img" \
-    "$HARNESS_DIR/DISTFILES/t01xx_FLOPPY/t0111_SYS/t0111_dosbox.conf"
-  check_guest_pass "$IMAGE_DIR/t0111_FLOPPY_SYS_BOOT.img" t0111
-  verify_system_files "$IMAGE_DIR/t0111_FLOPPY_SYS_TARGET.img" floppy
-  echo '[t0111] PASSED' | tee -a "$TEST_LOG"
-
-  run_floppy_boot t0121 t01xx_FLOPPY/t0121_BOOT_FORMAT \
+  "$action" t0121 run_floppy_boot t01xx_FLOPPY/t0121_BOOT_FORMAT \
     t0101_FLOPPY_FORMAT_TARGET.img t0121_dosbox-format.conf
-  run_floppy_boot t0122 t01xx_FLOPPY/t0122_BOOT_SYS \
+  "$action" t0122 run_floppy_boot t01xx_FLOPPY/t0122_BOOT_SYS \
     t0111_FLOPPY_SYS_TARGET.img t0122_dosbox-sys.conf
 
-  run_fat16_format t0201 t02xx_HDD_FAT16/t0201_FORMAT \
+  "$action" t0201 run_fat16_format t02xx_HDD_FAT16/t0201_FORMAT \
     t0201_HD_FORMAT_BOOT.img t0201_HD_FORMAT_TARGET.img
-  run_fat16_format t0211 t02xx_HDD_FAT16/t0211_SYS \
+  "$action" t0211 run_fat16_format t02xx_HDD_FAT16/t0211_SYS \
     t0211_HD_SYS_BOOT.img t0211_HD_SYS_TARGET.img
-  run_hdd_boot t0221 t02xx_HDD_FAT16/t0221_BOOT_FORMAT \
+  "$action" t0221 run_hdd_boot t02xx_HDD_FAT16/t0221_BOOT_FORMAT \
     t0201_HD_FORMAT_TARGET.img t0221_dosbox.conf
-  run_hdd_boot t0222 t02xx_HDD_FAT16/t0222_BOOT_SYS \
+  "$action" t0222 run_hdd_boot t02xx_HDD_FAT16/t0222_BOOT_SYS \
     t0211_HD_SYS_TARGET.img t0222_dosbox.conf
-  run_fat32_format t0301 t0301_FORMAT32
-  run_fat32_format t0302 t0302_FORMAT32_SYS
-  run_fat32_sys
-  run_fat32_format_sys
-  run_hdd_boot t0331 t03xx_HDD_FAT32/t0331_BOOT \
+  "$action" t0301 run_fat32_format t0301_FORMAT32
+  "$action" t0302 run_fat32_format t0302_FORMAT32_SYS
+  "$action" t0311 run_fat32_sys
+  "$action" t0321 run_fat32_format_sys
+  "$action" t0331 run_hdd_boot t03xx_HDD_FAT32/t0331_BOOT \
     t0301_HD_FORMAT32_TARGET.img t0331_dosbox.conf
-  run_hdd_boot t0332 t03xx_HDD_FAT32/t0332_BOOT \
+  "$action" t0332 run_hdd_boot t03xx_HDD_FAT32/t0332_BOOT \
     t0302_HD_FORMAT32_TARGET.img t0332_dosbox.conf
-  run_memory_tests
-  run_setver_test
-  echo 'Test scenarios passed.' | tee -a "$TEST_LOG"
+  run_memory_tests "$action"
+  "$action" t0501 run_setver_test
 }
 
 # -----------------------
 # Init
 # -----------------------
 
-parse_args "$@"
+parse_test_args "$@"
+load_tests
+select_tests
 check_tools 7zz od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
 acquire_lock
 
@@ -792,342 +984,8 @@ echo "Test images: $IMAGE_DIR"
 trap 'finish_tests "$?"' EXIT
 run_tests
 
-# -----------------------
-# Previous 3CCFGCLI test implementation (inactive)
-# -----------------------
-#
-# Retained as a reference for gradual integration into the shared framework.
-# No legacy code is executed.
-#
-# set -u
-#
-# TESTREPORT="harness/testreport.py"
-#
-# DOSBOX_BIN=${DOSBOX_BIN:-/Applications/DOSBox-X.app/Contents/MacOS/dosbox-x}
-# LOGDIR=${LOGDIR:-./LOGS/TEST}
-# TEST_LOG="${LOGDIR}/TEST.LOG"
-# TEST_MK="harness/test/TEST.MK"
-# ARTIFACT_DIR="${LOGDIR}/ARTIFACT"
-# SAVE_MAX_BATCH_LINE=128
-# UV=$(command -v uv 2>/dev/null)
-#
-# # ---------------------------------------------------------------------------
-# # Troubleshooting aid: selectively enable/disable individual test steps.
-# #
-# # Each step defaults to enabled (1). Set the corresponding variable to 0 to
-# # skip that step, e.g.: RUN_PIC=0 RUN_PNPBIOS=0 ./test.sh
-# #
-# # The canonical step order and fail-fast chaining are unaffected by these
-# # toggles: skipped steps are simply bypassed, disabled steps do not count
-# # towards failure, and a failing enabled step still stops all later steps.
-# # ---------------------------------------------------------------------------
-# RUN_SMOKE=${RUN_SMOKE:-1}
-# RUN_SAVECONFIG=${RUN_SAVECONFIG:-1}
-# RUN_HWLIMIT=${RUN_HWLIMIT:-1}
-# RUN_PIC=${RUN_PIC:-1}
-# RUN_PNPBIOS=${RUN_PNPBIOS:-1}
-#
-#
-# # ensure log directories exist
-# [ ! -d "${LOGDIR}" ] && mkdir -p "${LOGDIR}"
-# [ ! -d "${ARTIFACT_DIR}" ] && mkdir -p "${ARTIFACT_DIR}"
-#
-#
-# # clear TEST.LOG
-# [ -f ${TEST_LOG} ] && rm ${TEST_LOG}
-# [ ! -f ${TEST_LOG} ] && touch ${TEST_LOG}
-#
-#
-# # General Smoke Regression Tests
-# #
-# test_smoke() {
-#   echo Dispatching smoke regression tests to DOSBox-X ...
-#   "${DOSBOX_BIN}" -defaultdir "$(pwd)" -conf "$( pwd )/harness/test/autoexec-test" > /dev/null 2>&1
-#
-#   grep -e "Smoke test: run completed" ${TEST_LOG} > /dev/null 2>&1 && return 0 || return 1
-# }
-#
-#
-# # Check that the generated RESTORE.BAT file does not exceed the maximum line length limit.
-# # This is easier to test with AWK than from plain DOS, as DOS has no built-in way to check line lengths.
-# #
-# test_saveconfig_line_lengths() {
-#   local result
-#
-#   echo "SAVECONFIG: inspecting RESTORE.BAT file ..." >> "${TEST_LOG}"
-#
-#   if [ ! -f "${ARTIFACT_DIR}/RESTORE.BAT" ]; then
-#     echo "[SAVECONFIG] RESTORE.BAT: file is missing or unreadable" >> "${TEST_LOG}"
-#     return 1
-#   fi
-#
-#   echo "[SC0001]: Max ${SAVE_MAX_BATCH_LINE} byte line length for DOS PSP not exceeded" >> "${TEST_LOG}" 
-#   result=$(awk '{ if (length > max) max = length } END { print max }' "${ARTIFACT_DIR}/RESTORE.BAT")
-#
-#   if [ "$result" -gt "$SAVE_MAX_BATCH_LINE" ]; then
-#     echo "[SC0001] FAILED (max length exceed: ${result} chars found)" >> "${TEST_LOG}"
-#     return 1
-#   else
-#     echo "[SC0001] PASSED" >> "${TEST_LOG}"
-#   fi
-#
-#   echo "SAVECONFIG: run completed" >> "${TEST_LOG}"
-# }
-#
-#
-# # This is an artificial test to verify that the 3CCFGCLI is capable of
-# # running with a limited amount of memory.
-# # It does no additional assertions than that.
-# #
-# test_hwlimits() {
-#   local template="harness/test/autoexec-testhwl.template"
-#
-#   echo "Running Hardware Limit test ..." >> "${TEST_LOG}"
-#
-#   # clear old logs - if any ...
-#   find "${ARTIFACT_DIR}" -maxdepth 1 -type f -name 'HWL*.LOG' -exec rm -f {} \;
-#
-#   for memkb in 64 128 256; do
-#     local conf
-#     local log
-#     conf=$(mktemp "autoexec-testhwl-${memkb}.XXXXXX")
-#     log="${ARTIFACT_DIR}/HWL${memkb}.LOG"
-#
-#     echo "Dispatching resource test with ${memkb} KB memory limit to DOSBox-X ..." >> "${TEST_LOG}"
-#     echo "[HWL${memkb}] 8086/8088 with ${memkb} KB memory limit" >> "${TEST_LOG}"
-#     sed "s:__MEMKB__:${memkb}:g" "${template}" > "${conf}"
-#     "${DOSBOX_BIN}" -defaultdir "$(pwd)" -conf "${conf}" > /dev/null 2>&1
-#     rm -f "$conf"
-#
-#     grep -q "HWLIMIT PASS memsizekb=${memkb}" "$log" > /dev/null 2>&1
-#     if [ $? -eq 0 ]; then
-#       echo "[HWL${memkb}] PASSED" >> "${TEST_LOG}"
-#       continue
-#     fi
-#
-#     # implicit + silent fail if no PASS found.
-#     # mimic behaviour of TEST.MK/Borland MAKE;
-#     # which silently & prematurerly bails on non-zero exit code
-#     return 1
-#   done
-#
-#   echo "Hardware Limit test: run completed" >> "${TEST_LOG}"
-# }
-#
-#
-#
-# # This test verifies that 3CCFGCLI can handle single-PIC configurations.
-# # On a true 8086/8088 system with the original PC/XT bus, there would be
-# # only one PIC available, thus limitting the allowed IRQ values.
-# #
-# test_pic() {
-#   local conf
-#   conf=$(mktemp "autoexec-test-pic.XXXXXX")
-#   local template="harness/test/autoexec-test"
-#
-#   echo "Running PC Interrupt Controller tests ..." >> "${TEST_LOG}"
-#
-#   # clear old logs - if any ...
-#   find "${ARTIFACT_DIR}" -maxdepth 1 -type f -name 'PIC*.LOG' -exec rm -f {} \;
-#
-#   sed -e "s:CALL TEST:CALL TEST PIC_GATE:g;" -e $'/\\[dosbox\\]/a\\\nenable slave pic = false\\\nenable pc nmi mask = true\\\n' "${template}" > "${conf}"
-#   echo "Dispatching tests to DOSBox-X ..." >> "${TEST_LOG}"
-#   "${DOSBOX_BIN}" -defaultdir "$(pwd)" -conf "${conf}" > /dev/null 2>&1
-#   # FIXME check return code for imminent fail
-#   rm -f "$conf"
-#
-#
-#   if grep -q '^\[t9101\] PASSED' "${TEST_LOG}" &&
-#      grep -q '^\[t9102\] PASSED' "${TEST_LOG}" &&
-#      grep -q '^\[t9103\] PASSED' "${TEST_LOG}"; then
-#     echo "PC Interrupt Controller tests: run completed" >> "${TEST_LOG}"
-#     return 0
-#   fi
-#
-#   return 1
-# }
-#
-# # This test verifies behaviour with an ISA PnP BIOS actually present.
-# # The normal smoke regression intentionally runs with isapnpbios = false
-# # (see autoexec-test); PNP_BIOS_GATE runs separately with isapnpbios = true
-# # and provides complementary coverage for host dependent PnP behaviour.
-# #
-# test_pnp_bios() {
-#   local conf
-#   conf=$(mktemp "autoexec-test-pnp-bios.XXXXXX")
-#   local template="harness/test/autoexec-test"
-#
-#   echo "Running PnP BIOS tests ..." >> "${TEST_LOG}"
-#
-#   # Clear only artifacts owned by the PnP BIOS group.
-#   find "${ARTIFACT_DIR}" -maxdepth 1 -type f -name 'T20*.LOG' -exec rm -f {} \;
-#
-#   sed -e "s:CALL TEST:CALL TEST PNP_BIOS_GATE:g;" -e "s:isapnpbios = false:isapnpbios = true:g" "${template}" > "${conf}"
-#   echo "Dispatching tests to DOSBox-X ..." >> "${TEST_LOG}"
-#   "${DOSBOX_BIN}" -defaultdir "$(pwd)" -conf "${conf}" > /dev/null 2>&1
-#   rm -f "$conf"
-#
-#   if grep -q '^\[t9201\] PASSED' "${TEST_LOG}" &&
-#      grep -q '^\[t9202\] PASSED' "${TEST_LOG}" &&
-#      grep -q '^\[t9203\] PASSED' "${TEST_LOG}" &&
-#      grep -q '^\[t9204\] PASSED' "${TEST_LOG}"; then
-#     echo "PnP BIOS tests: run completed" >> "${TEST_LOG}"
-#     return 0
-#   fi
-#
-#   return 1
-# }
-#
-#
-# # formats a step's summary status: SKIPPED if disabled via its RUN_*
-# # toggle, otherwise SUCCESS/FAILED based on the step's fail flag(s).
-# step_status() {
-#   local enabled="$1"
-#   shift
-#   local fail_sum=0
-#   local f
-#
-#   if [ "${enabled}" != "1" ]; then
-#     echo SKIPPED
-#     return 0
-#   fi
-#
-#   for f in "$@"; do
-#     fail_sum=$(( fail_sum + f ))
-#   done
-#
-#   (( fail_sum == 0 )) && echo SUCCESS || echo FAILED
-# }
-#
-#
-# # Agent doesn't like if there's no output for prolonged time.
-# # Let's simply tail the log continuosly to the terminal
-# tail -f ${TEST_LOG} &
-# TAIL_PID=$!
-#
-#
-# # Runs a single test step unless it was disabled via its RUN_* toggle.
-# # A skipped step returns success (0) so the fail-fast chain below keeps
-# # moving on to the next step; it does not count as a pass or a failure.
-# #
-# run_step() {
-#   local enabled="$1"
-#   local fn="$2"
-#
-#   if [ "${enabled}" != "1" ]; then
-#     echo "${fn}: SKIPPED (disabled via troubleshooting toggle)" >> "${TEST_LOG}"
-#     return 0
-#   fi
-#
-#   "${fn}"
-# }
-#
-# # run tests in sequence
-# # chaining only on successful assertion of previous tests
-# #
-# run_step "${RUN_SMOKE}" test_smoke &&
-#   run_step "${RUN_SAVECONFIG}" test_saveconfig_line_lengths &&
-#   run_step "${RUN_HWLIMIT}" test_hwlimits &&
-#   run_step "${RUN_PIC}" test_pic &&
-#   run_step "${RUN_PNPBIOS}" test_pnp_bios
-#
-# # render junit xml file if uv is available
-# #
-# if [ -n "$UV" ]; then
-#     echo "Rendering test results as JUnit XML ..." >> "${TEST_LOG}"
-#
-#     uv run "$TESTREPORT" -f ${TEST_LOG} -m ${TEST_MK} >> "${TEST_LOG}"
-# else
-# cat <<EOF | tee >> "${TEST_LOG}"
-# NOTICE: uv is not currently installed, JUnit rendering not available.
-#         Please install uv to run the testreport.py script for JUnit rendering.
-# EOF
-# fi
-#
-#
-# # kill tail running in background
-# kill -INT ${TAIL_PID} 2>&1 >/dev/null
-#
-#
-# # test summary
-# #
-# # assume fail by default, and only clear the fail flags if the tests pass.
-# SMOKE_FAIL=1
-# SAVECONFIG_FAIL=1
-# PIC_FAIL=1
-# HWLIMIT_FAIL=1
-# PNP_BIOS_FAIL=1
-#
-# # run completed usually means success, but there may be exceptions
-# grep -q '^Smoke test: run completed' "${TEST_LOG}" && SMOKE_FAIL=0
-# grep -q '^SAVECONFIG: run completed' "${TEST_LOG}" && SAVECONFIG_FAIL=0
-# grep -q '^Hardware Limit test: run completed' "${TEST_LOG}" && HWLIMIT_FAIL=0
-# grep -q '^PC Interrupt Controller tests: run completed' "${TEST_LOG}" && PIC_FAIL=0
-# grep -q '^PnP BIOS tests: run completed' "${TEST_LOG}" && PNP_BIOS_FAIL=0
-#
-# # steps disabled via a RUN_* troubleshooting toggle were never run, so they
-# # must not count as failures towards the overall result or exit code.
-# [ "${RUN_SMOKE}" != "1" ] && SMOKE_FAIL=0
-# [ "${RUN_SAVECONFIG}" != "1" ] && SAVECONFIG_FAIL=0
-# [ "${RUN_HWLIMIT}" != "1" ] && HWLIMIT_FAIL=0
-# [ "${RUN_PIC}" != "1" ] && PIC_FAIL=0
-# [ "${RUN_PNPBIOS}" != "1" ] && PNP_BIOS_FAIL=0
-#
-# # Check defined vs. executed tests per test group. A missing pass marker means
-# # that a test failed or the group stopped before completing.
-# if [ "${RUN_SMOKE}" = "1" ]; then
-#   SMOKE_TESTS_DEFINED=$(grep -Ec '^t[0-8][0-9]{3}:' "$TEST_MK")
-#   SMOKE_TESTS_PASSED=$(grep -Ec '\[t[0-8][0-9]{3}\][[:space:]]PASSED' "$TEST_LOG")
-#   SMOKE_TESTS_FAILED=$(( SMOKE_TESTS_DEFINED != SMOKE_TESTS_PASSED ))
-# else
-#   SMOKE_TESTS_DEFINED=0
-#   SMOKE_TESTS_PASSED=0
-#   SMOKE_TESTS_FAILED=0
-# fi
-#
-# if [ "${RUN_PIC}" = "1" ]; then
-#   PIC_TESTS_DEFINED=$(grep -Ec '^t91[0-9]{2}:' "$TEST_MK")
-#   PIC_TESTS_PASSED=$(grep -Ec '\[t91[0-9]{2}\][[:space:]]PASSED' "$TEST_LOG")
-#   PIC_TESTS_FAILED=$(( PIC_TESTS_DEFINED != PIC_TESTS_PASSED ))
-# else
-#   PIC_TESTS_DEFINED=0
-#   PIC_TESTS_PASSED=0
-#   PIC_TESTS_FAILED=0
-# fi
-#
-# if [ "${RUN_PNPBIOS}" = "1" ]; then
-#   PNP_BIOS_TESTS_DEFINED=$(grep -Ec '^t92[0-9]{2}:' "$TEST_MK")
-#   PNP_BIOS_TESTS_PASSED=$(grep -Ec '\[t92[0-9]{2}\][[:space:]]PASSED' "$TEST_LOG")
-#   PNP_BIOS_TESTS_FAILED=$(( PNP_BIOS_TESTS_DEFINED != PNP_BIOS_TESTS_PASSED ))
-# else
-#   PNP_BIOS_TESTS_DEFINED=0
-#   PNP_BIOS_TESTS_PASSED=0
-#   PNP_BIOS_TESTS_FAILED=0
-# fi
-#
-# cat <<EOF | tee >> "${TEST_LOG}"
-#
-# Test summary
-# ============
-# Smoke Test                   : $( step_status "${RUN_SMOKE}" "${SMOKE_FAIL}" "${SMOKE_TESTS_FAILED}" )
-#     Defined Tests            : ${SMOKE_TESTS_DEFINED}
-#     Executed Tests           : ${SMOKE_TESTS_PASSED}
-#     Failed Tests             : $( [ "${RUN_SMOKE}" != "1" ] && echo N/A || { (( SMOKE_TESTS_FAILED == 0 )) && echo NONE || echo YES; } )
-# SAVECONFIG Test              : $( step_status "${RUN_SAVECONFIG}" "${SAVECONFIG_FAIL}" )
-# Hardware Limit Test          : $( step_status "${RUN_HWLIMIT}" "${HWLIMIT_FAIL}" )
-# PC Interrupt Controller Test : $( step_status "${RUN_PIC}" "${PIC_FAIL}" "${PIC_TESTS_FAILED}" )
-#     Defined Tests            : ${PIC_TESTS_DEFINED}
-#     Executed Tests           : ${PIC_TESTS_PASSED}
-#     Failed Tests             : $( [ "${RUN_PIC}" != "1" ] && echo N/A || { (( PIC_TESTS_FAILED == 0 )) && echo NONE || echo YES; } )
-# PnP BIOS Test                : $( step_status "${RUN_PNPBIOS}" "${PNP_BIOS_FAIL}" "${PNP_BIOS_TESTS_FAILED}" )
-#     Defined Tests            : ${PNP_BIOS_TESTS_DEFINED}
-#     Executed Tests           : ${PNP_BIOS_TESTS_PASSED}
-#     Failed Tests             : $( [ "${RUN_PNPBIOS}" != "1" ] && echo N/A || { (( PNP_BIOS_TESTS_FAILED == 0 )) && echo NONE || echo YES; } )
-#
-# Overall result        : $( (( SMOKE_FAIL + SAVECONFIG_FAIL + PIC_FAIL + HWLIMIT_FAIL + PNP_BIOS_FAIL + SMOKE_TESTS_FAILED + PIC_TESTS_FAILED + PNP_BIOS_TESTS_FAILED > 0 )) && echo FAIL || echo PASS )
-#
-# EOF
-#
-# # emmit return code based on assertions of the individual tests.
-# #
-# exit $(( SMOKE_FAIL + SAVECONFIG_FAIL + PIC_FAIL + HWLIMIT_FAIL + PNP_BIOS_FAIL + SMOKE_TESTS_FAILED + PIC_TESTS_FAILED + PNP_BIOS_TESTS_FAILED > 0 ))
+if [ -n "$INTERACTIVE_TEST" ]; then
+  echo "Interactive test $INTERACTIVE_TEST passed." | tee -a "$TEST_LOG"
+else
+  echo 'Test scenarios passed.' | tee -a "$TEST_LOG"
+fi
