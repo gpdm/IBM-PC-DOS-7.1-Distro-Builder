@@ -1,16 +1,5 @@
 #!/usr/bin/env bash
-#
 # IBM PC DOS 7.1 distribution builder.
-# ---------------------------------------------------------------------------
-# Copyright (C) 2026 Gianpaolo Del Matto (The Phintage Collector)
-#
-# SPDX-License-Identifier: GPL-3.0-or-later
-#
-# This program is free software, distributed under the terms of
-# the GNU General Public License version 3 or any later version.
-#
-# This program is distributed WITHOUT ANY WARRANTY.
-# See the LICENSE file for details.
 
 set -euo pipefail
 export LC_ALL=C
@@ -47,22 +36,14 @@ source "$PROJECT_DIR/lib/build/common.sh"
 # Function: extract_sources
 # Extract the PC DOS 2000 CD and IBM ServerGuide Scripting Toolkit.
 extract_sources () {
-  local iso="$STAGE_DIR/PC-DOS_2000.iso"
   local pcdos2000="$STAGE_DIR/extracted/pcdos2000"
   local ibm_sgtk="$STAGE_DIR/extracted/ibm_sgtk"
-  local toolkit
-
-  mkdir -p "$pcdos2000" "$ibm_sgtk"
-
-  echo 'Extract PC DOS 2000 archive'
-  extract pcdos2000 'IBM PC-DOS 2000/PC-DOS_2000.iso' "$iso"
 
   echo 'Extract PC DOS 2000 CD'
-  7zz x -y "-o$pcdos2000" -- "$iso" || die 'cannot extract PC DOS 2000 CD'
+  extract_archive pcdos2000 "$pcdos2000"
 
   echo 'Extract IBM ServerGuide Scripting Toolkit'
-  toolkit="$(archive_name ibm_sgtk)" || die 'missing source component: ibm_sgtk'
-  unzip -q "$CACHE_DIR/$toolkit" -d "$ibm_sgtk" || die 'cannot extract IBM ServerGuide Scripting Toolkit'
+  extract_archive ibm_sgtk "$ibm_sgtk"
 
   rm -rf "$EXTRACTED_DIR/pcdos2000" "$EXTRACTED_DIR/ibm_sgtk"
   mv "$pcdos2000" "$ibm_sgtk" "$EXTRACTED_DIR/"
@@ -179,7 +160,7 @@ finish_build () {
 # -----------------------
 
 parse_args "$@"
-check_tools 7zz xxd patch deark
+check_tools xxd patch deark
 acquire_lock
 check_metadata
 

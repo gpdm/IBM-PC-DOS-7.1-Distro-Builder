@@ -29,7 +29,7 @@
 # Library-managed variables:
 #   UPX, DIFF (when diff is requested), PAYLOAD_FILES, PAYLOAD_TARGETS, SELECTED_FILES
 
-BUILD_LIB_COMMON__VER="0.3.7"
+BUILD_LIB_COMMON__VER="0.3.9"
 
 # Default build options.
 # Callers may override these before sourcing common.sh.
@@ -217,7 +217,7 @@ parse_args () {
 check_tools () {
   local tool executable version
   local deps=(
-    curl unzip dd mktemp awk wc tr cp
+    curl bsdtar dd mktemp awk wc tr cp chmod
     mformat mcopy mdir mmd shasum tee find
     "$@"
   )
@@ -320,8 +320,12 @@ load_sources () {
     IFS='|' read -r id name url digest ver lic extra <<< "$line"
     [[ "$id" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "invalid component ID: $id"
     [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid archive name: $name"
-    [[ "$url" == https://* ]] || die "HTTPS URL required for $id"
-    [[ "$digest" =~ ^[0-9a-f]{64}$ || "$digest" =~ ^sha1:[0-9a-f]{40}$ ]] || die "invalid checksum for $id"
+    if [ "$url" = local ]; then
+      [ -z "$digest" ] || die "checksum must be empty for local source: $id"
+    else
+      [[ "$url" == https://* ]] || die "HTTPS URL required for $id"
+      [[ "$digest" =~ ^[0-9a-f]{64}$ || "$digest" =~ ^sha1:[0-9a-f]{40}$ ]] || die "invalid checksum for $id"
+    fi
     [[ -n "$ver" && -n "$lic" && -z "$extra" ]] || die "invalid source row: $id"
 
     # Bash 3.2 on macOS does not support associative arrays.
@@ -355,12 +359,14 @@ archive_name () {
 # Function: choose_refresh
 # Ask once whether to refresh an existing archive cache, unless overridden.
 choose_refresh () {
-  local file answer cached=no
+  local row name url answer cached=no
 
   [ "$REFRESH" = ask ] || return 0
 
-  for file in "$CACHE_DIR"/*; do
-    if [ -f "$file" ]; then
+  for row in "${PINS[@]}"; do
+    IFS='|' read -r _ name url _ <<< "$row"
+    [ "$url" != local ] || continue
+    if [ -f "$CACHE_DIR/$name" ]; then
       cached=yes
       break
     fi
@@ -411,7 +417,7 @@ check_digest () {
 }
 
 # Function: fetch
-# Reuse a valid archive or download, verify and cache a replacement.
+# Use a local source or reuse, download and verify a remote archive.
 # Parameters:
 # - $1: Cache filename
 # - $2: Source URL
@@ -419,6 +425,12 @@ check_digest () {
 fetch () (
   local name="$1" url="$2" digest="$3"
   local dst="$CACHE_DIR/$name" tmp
+
+  if [ "$url" = local ]; then
+    [ -f "$dst" ] || die "missing local source: $dst (provide your own copy)"
+    echo "local : $name (no checksum verification)"
+    return 0
+  fi
 
   if [ "$REFRESH" = no ] && [ -f "$dst" ]; then
     if check_digest "$dst" "$digest"; then
@@ -496,8 +508,23 @@ load_files () {
   [ "${#FILE_ROWS[@]}" -gt 0 ] || die "empty file table: $FILES_FILE"
 }
 
+# Function: extract_archive
+# Extract a complete source archive into a directory.
+# Parameters:
+# - $1: Component ID
+# - $2: Destination directory
+extract_archive () {
+  local component="$1" out="$2" archive
+
+  archive="$(archive_name "$component")" || die "unknown component: $component"
+  mkdir -p "$out"
+  bsdtar -xf "$CACHE_DIR/$archive" -C "$out" || die "cannot extract archive: $archive"
+  # ISO images and other archives may contain read-only working directories.
+  chmod -R u+rwX "$out" || die "cannot make extracted files writable: $out"
+}
+
 # Function: extract
-# Extract a ZIP or 7z member by exact archive path or case insensitive basename,
+# Extract an archive member by exact archive path or case insensitive basename,
 # preferring a unique BIN entry when multiple basenames match.
 # Parameters:
 # - $1: Component ID
@@ -505,23 +532,14 @@ load_files () {
 # - $3: Destination path
 extract () {
   local component="$1" name="$2" out="$3"
-  local archive path list sevenzip
+  local archive path list pattern
 
   archive="$(archive_name "$component")" || die "unknown component: $component"
   path="$CACHE_DIR/$archive"
 
-  case "$archive" in
-    *.zip) ;;
-    *.7z) sevenzip="$(command -v 7z || command -v 7zz)" || die "required tool missing: 7z or 7zz" ;;
-    *) die "unsupported archive format: $archive" ;;
-  esac
-
   list="$name"
   if [[ "$name" != */* ]]; then
-    case "$archive" in
-      *.zip) list="$(unzip -Z1 "$path")" || die "cannot list $archive" ;;
-      *.7z) list="$("$sevenzip" l -slt -ba -- "$path" | awk '/^Path = / {print substr($0, 8)}')" || die "cannot list $archive" ;;
-    esac
+    list="$(bsdtar -tf "$path")" || die "cannot list $archive"
     list="$(printf '%s\n' "$list" | awk -F/ -v n="$name" 'toupper($NF)==toupper(n) {print}')"
     if [[ "$list" == *$'\n'* ]]; then
       list="$(printf '%s\n' "$list" | awk 'toupper($0) ~ /(^|\/)BIN\//')"
@@ -531,10 +549,12 @@ extract () {
     [[ "$list" != *$'\n'* ]] || die "ambiguous $name in $archive"
   fi
 
-  case "$archive" in
-    *.zip) unzip -p "$path" "$list" > "$out" || die "cannot extract $list" ;;
-    *.7z) "$sevenzip" x -so -spd -ssc -- "$path" "$list" > "$out" || die "cannot extract $list" ;;
-  esac
+  # Treat the selected member as a literal pathname, not a glob.
+  pattern="${list//\\/\\\\}"
+  pattern="${pattern//\*/\\*}"
+  pattern="${pattern//\?/\\?}"
+  pattern="${pattern//\[/\\[}"
+  bsdtar -xOf "$path" --no-recursion -- "$pattern" > "$out" || die "cannot extract $list"
   [ -s "$out" ] || die "empty file: $list"
 }
 
@@ -693,11 +713,16 @@ prepare_archive_manifest () {
     printf 'Upstream archives:\n\n' || return 1
     for row in "${PINS[@]}"; do
       IFS='|' read -r id name url digest ver lic <<< "$row"
-      case "$digest" in
-        sha1:*) verification="sha1 ${digest#sha1:}" ;;
-        *) verification="sha256 $digest" ;;
-      esac
-      actual="$(checksum 256 "$CACHE_DIR/$name")" || die "cannot checksum archive: $name"
+      if [ "$url" = local ]; then
+        actual="not calculated"
+        verification="not required (local source)"
+      else
+        case "$digest" in
+          sha1:*) verification="sha1 ${digest#sha1:}" ;;
+          *) verification="sha256 $digest" ;;
+        esac
+        actual="$(checksum 256 "$CACHE_DIR/$name")" || die "cannot checksum archive: $name"
+      fi
       printf '%s\n  url: %s\n  sha256: %s\n  verification: %s\n  license: %s\n' \
         "$ver" "$url" "$actual" "$verification" "$lic" || return 1
     done
@@ -775,7 +800,7 @@ write_manifest () {
       if [ "$kind" = image ]; then
         mdir -i "$artifact" :: || die "cannot list image: $artifact"
       else
-        (cd "${artifact%/*}" && unzip -l "${artifact##*/}") || die "cannot list archive: $artifact"
+        bsdtar -tvf "$artifact" || die "cannot list archive: $artifact"
       fi
     } | awk 'NF { while (blank > 0) { print ""; blank-- } print; seen=1; next } seen { blank++ }' || return 1
     printf '\n\n%s\n\n' "$payload_title" || return 1

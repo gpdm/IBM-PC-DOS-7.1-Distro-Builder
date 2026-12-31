@@ -1014,7 +1014,7 @@ run_tests () {
 parse_test_args "$@"
 load_tests
 select_tests
-check_tools 7zz od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
+check_tools od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
 acquire_lock
 
 case "$TEST_TIMEOUT" in
