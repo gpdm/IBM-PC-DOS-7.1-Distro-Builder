@@ -1,6 +1,9 @@
 name: Trigger Private CI
 
 on:
+  schedule:
+    - cron: '15 3 * * *'
+      timezone: 'Europe/Zurich'
   workflow_dispatch:
   push:
     branches:
