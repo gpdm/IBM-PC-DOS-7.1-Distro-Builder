@@ -36,4 +36,4 @@ done
 echo
 read -r -p "Test ID (e.g. t0201): " id
 
-exec "$PROJECT_DIR/test.sh" --interactive "$id"
+exec "$PROJECT_DIR/test.sh" --no-refresh --clean-metadata --interactive "$id"

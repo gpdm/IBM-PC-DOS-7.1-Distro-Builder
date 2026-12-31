@@ -38,6 +38,7 @@ SOURCES_FILE="$HARNESS_DIR/sources.conf"
 FILES_FILE="$HARNESS_DIR/files.conf"
 TESTS_FILE="$HARNESS_DIR/tests.conf"
 DOS_PAYLOAD_DIR="${DOS_PAYLOAD_DIR:-$BUILD_DIR/payload}"
+WINDOWS_PAYLOAD_DIR="$BUILD_DIR/extracted/w311inst"
 TEST_TIMEOUT="${TEST_TIMEOUT:-600}"
 BOOT_DONOR_IMAGE="${BOOT_DONOR_IMAGE:-$BUILD_DIR/extracted/pcdos2000/IMAGES/PCDOS_1.DSK}"
 DOSBOX_BIN="${DOSBOX_BIN:-/Applications/DOSBox-X.app/Contents/MacOS/dosbox-x}"
@@ -962,6 +963,40 @@ run_setver_test () {
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
+# Function: run_windows_install
+# Reuse the FAT16 system HDD prepared by t0222 and install Windows 3.11.
+run_windows_install () {
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t10xx_WINDOWS/t1001_INSTALL"
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume file
+
+  [ -d "$WINDOWS_PAYLOAD_DIR" ] || die "missing Windows setup payload: $WINDOWS_PAYLOAD_DIR (run build.sh first)"
+  [ -s "$DOS_PAYLOAD_DIR/HIMEM.SYS" ] || die 'missing Windows test DOS file: HIMEM.SYS'
+
+  volume="$(partition_volume "$disk")"
+  reset_guest_logs "$volume"
+  copy_scenario_files "$scenario" "$volume" yes
+
+  mmd -i "$volume" ::WINSETUP || die "cannot create Windows setup directory: ${disk##*/}"
+  mcopy -s -i "$volume" "$WINDOWS_PAYLOAD_DIR"/* ::WINSETUP/ ||
+    die "cannot copy Windows setup payload: ${disk##*/}"
+  mdir -i "$volume" ::WINSETUP/SETUP.EXE > /dev/null ||
+    die 'missing Windows SETUP.EXE in setup payload'
+  mcopy -o -i "$volume" "$scenario/SETUP.SHH" ::WINSETUP/SETUP.SHH ||
+    die 'cannot copy Windows setup answer file'
+
+  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$volume" "$id"
+
+  # Require installed files, not merely a return from the Setup program.
+  for file in WIN.COM WIN.INI SYSTEM.INI WINMATIC.SHH SYSTEM/KRNL386.EXE SYSTEM/USER.EXE SYSTEM/GDI.EXE; do
+    mdir -a -i "$volume" "::WINDOWS/$file" > /dev/null ||
+      die "missing installed Windows file: $file"
+    echo "Windows file verified: $file" | tee -a "$TEST_LOG"
+  done
+
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
+}
+
 # Function: finish_tests
 # Generate the report while holding the lock, preserving the test exit code.
 finish_tests () {
@@ -1005,6 +1040,7 @@ run_tests () {
     t0302_HD_FORMAT32_TARGET.img t0332_dosbox.conf
   run_memory_tests "$action"
   "$action" t0501 run_setver_test
+  "$action" t1001 run_windows_install
 }
 
 # -----------------------

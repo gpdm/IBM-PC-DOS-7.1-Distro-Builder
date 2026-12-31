@@ -34,10 +34,11 @@ source "$PROJECT_DIR/lib/build/common.sh"
 # -----------------------
 
 # Function: extract_sources
-# Extract the PC DOS 2000 CD and IBM ServerGuide Scripting Toolkit.
+# Extract the PC DOS 2000 CD, IBM ServerGuide Scripting Toolkit and Windows setup files.
 extract_sources () {
   local pcdos2000="$STAGE_DIR/extracted/pcdos2000"
   local ibm_sgtk="$STAGE_DIR/extracted/ibm_sgtk"
+  local w311inst="$STAGE_DIR/extracted/w311inst"
 
   echo 'Extract PC DOS 2000 CD'
   extract_archive pcdos2000 "$pcdos2000"
@@ -45,8 +46,11 @@ extract_sources () {
   echo 'Extract IBM ServerGuide Scripting Toolkit'
   extract_archive ibm_sgtk "$ibm_sgtk"
 
-  rm -rf "$EXTRACTED_DIR/pcdos2000" "$EXTRACTED_DIR/ibm_sgtk"
-  mv "$pcdos2000" "$ibm_sgtk" "$EXTRACTED_DIR/"
+  echo 'Extract Windows 3.11 setup files'
+  extract_archive win311 "$w311inst"
+
+  rm -rf "$EXTRACTED_DIR/pcdos2000" "$EXTRACTED_DIR/ibm_sgtk" "$EXTRACTED_DIR/w311inst"
+  mv "$pcdos2000" "$ibm_sgtk" "$w311inst" "$EXTRACTED_DIR/"
 }
 
 # Function: prepare_base_payload
