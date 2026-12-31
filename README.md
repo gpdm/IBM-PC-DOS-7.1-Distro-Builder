@@ -1,34 +1,146 @@
 # IBM PC DOS 7.1 Distribution Builder
 
-This is the initial version of the IBM PC DOS 7.1 distribution builder, based on the shared TPC DOS build library.
+This is my take on what an official distribution of IBM PC DOS 7.1 might have looked like, based on IBM's own DOS files.
 
-At this stage the builder downloads and verifies the two upstream archives, then extracts the PC DOS 2000 CD and the IBM ServerGuide Scripting Toolkit into `BUILD/extracted/`.
+## Why this project exists
 
-Run `./build.sh` to acquire and extract the sources. Use `./build.sh --no-refresh` to reuse verified archives already in `BUILD/cache/`.
+I've wanted to do this for quite some time, ever since I first came across the unofficial MS-DOS 7.1 distribution by CDU many years ago.
 
-The existing build framework tools and 7-Zip (either `7z` or `7zz`) are required.
+Rather than putting together a DOS distribution packed with additional utilities, I wanted to stay as close as possible to what IBM itself might have released. I doubt IBM would have made much of a fuss about PC DOS 7.1 or introduced a whole bunch of new features. I'd imagine it to have been more of a gentle evolution of IBM PC DOS 7.0 and PC DOS 2000.
 
-The builder does not yet assemble a payload, apply patches or create disk images. No IBM software is included in this project archive. The source archives and extracted files remain local to the build environment.
+This is, of course, an unofficial project, and something I do purely for fun.
 
-Known limitation in this snapshot: the unmodified common.sh 0.3.1 source loader still requires a component named `bootsector`. The source table intentionally contains only the two real IBM sources. Until the shared check is moved to the boot sector preparation stage, `build.sh` stops at `load_sources`. No dummy component has been added.
+For some background, see also [this episode](https://www.youtube.com/watch?v=mv83DXTeScg) and [this one](https://www.youtube.com/watch?v=FzjKLzEr1xg) on my YouTube channel, [THE PHINTAGE COLLECTOR](https://www.youtube.com/@THEPHINTAGECOLLECTOR).
+
+## Where things stand
+
+This is still a work in progress. The builder uses IBM PC DOS 2000 as a starting point, overlaid with the PC DOS 7.1 files from the IBM ServerGuide Scripting Toolkit 1.3.07.
+
+Some fixes I've made so far:
+
+* `SYS.COM`, adapt the version checks to PC DOS 7.1.
+* `SETVER.EXE`, fix the DOS version check.
+* `HIMEM.SYS`, fix HMA relocation with the larger PC DOS 7.1 kernel.
+* `FORMAT32.COM`, fix system transfer with the /S option when formatting a previously unformatted FAT32 partition.
+
+Further patches will follow as I come across things that need fixing. For more details see [DISTFILES/patches](DISTFILES/patches/).
+
+## Build on Linux and macOS
+
+### Prerequisites
+
+Requirements: Bash 3.2 or newer, curl, unzip, 7-Zip (`7zz`), mtools, Deark, xxd, patch and standard shell and checksum utilities, including `shasum`. For regression testing, DOSBox-X and GNU diffutils are required as well. The DOS test utilities themselves are fetched automatically.
+
+Install the additional dependencies, for example:
+
+#### macOS (Homebrew)
+
+```sh
+brew install mtools sevenzip deark
+
+# Regression tests
+brew install diffutils dosbox-x
+export DOSBOX_BIN="$(command -v dosbox-x)"
+
+# Optional JUnit reporting
+brew install uv
+```
+
+The remaining standard tools are usually already available on macOS. Make sure GNU `diff` is on your PATH for the regression tests.
+
+#### Ubuntu
+
+```sh
+sudo apt-get update
+sudo apt-get install -y mtools curl unzip libdigest-sha-perl \
+  7zip-standalone xxd patch git build-essential
+```
+
+For Deark, I use version 1.7.3 in my CI builds. If it is not available through your package manager, build it from source:
+
+```sh
+git clone --depth 1 --branch v1.7.3 \
+  https://github.com/jsummers/deark.git /tmp/deark
+make -C /tmp/deark -j"$(nproc)"
+sudo install -m 755 /tmp/deark/deark /usr/local/bin/deark
+```
+
+For regression testing:
+
+```sh
+sudo apt-get install -y diffutils
+sudo snap install dosbox-x
+export DOSBOX_BIN="$(command -v dosbox-x)"
+```
+
+For optional JUnit reporting, install [uv](https://docs.astral.sh/uv/getting-started/installation/). For example, on Ubuntu:
+
+```sh
+sudo apt-get install -y python3-venv
+python3 -m venv "$HOME/.local/venvs/pcdos-uv"
+"$HOME/.local/venvs/pcdos-uv/bin/pip" install uv
+export PATH="$HOME/.local/venvs/pcdos-uv/bin:$PATH"
+```
+
+For unattended runs without a graphical desktop, install `xvfb` and `xauth` and use `xvfb-run -a ./test.sh`.
+
+### Build
+
+```sh
+./build.sh
+```
+
+The builder downloads and verifies the archives listed in [sources.conf](sources.conf), assembles the DOS files and applies the binary patches. Use `--no-refresh` to reuse verified downloads in `BUILD/cache/`.
+
+Some original executables are compressed with PKLITE or other packers. Deark decompresses those that need patching where supported. The other executables are left as supplied. The framework supports UPX, but patched executables are not recompressed at present.
+
+The resulting DOS files are placed in `BUILD/payload/`. The builder does not yet produce a disk set for distribution.
+
+## Regression tests
+
+After building the payload, run:
+
+```sh
+./test.sh
+```
+
+The test harness creates its own floppy and hard disk images and runs the tests in DOSBox-X. It covers system transfer and booting from floppy and FAT16 and FAT32 hard disks, HIMEM, EMM386, XMS RAM disks and SETVER.
+
+If DOSBox-X is not installed in the default macOS application location, set `DOSBOX_BIN` to the path of its executable.
+
+### Interactive tests
+
+For troubleshooting individual test cases, use:
+
+```sh
+./test-interactive.sh
+```
+
+Or run a specific test directly:
+
+```sh
+./test.sh --interactive t0501
+```
+
+The harness automatically runs any prerequisite tests before starting the selected test in interactive mode. You can rerun `TEST.BAT` inside DOS and use `FDAPM POWEROFF` to shutdown when done.
+
+Build and test logs are written to `LOGS/BUILD/` and `LOGS/TEST/` respectively.
 
 
-Some extra valuable links:
+## Sources and licensing
 
-https://www.vogons.org/viewtopic.php?t=93030
+I only provide the build framework, test harness and patches, not a ready to use PC DOS distribution. No original IBM DOS binaries are included in this repository.
+The build framework "IBM PC DOS 7.1 Distribution Builder" is free software distributed under the terms of the GNU General Public License, version 3 or any later version (GPL-3.0-or-later).
 
-https://en.wikipedia.org/wiki/IBM_PC_DOS#PC_DOS_7.1
+Copyright (C) 2026 Gianpaolo Del Matto (THE PHINTAGE COLLECTOR).
 
-https://archive.org/details/pcdos-71_202408/1596021768.or.13082.png
+See [LICENSE](LICENSE) for the full license text.
 
-https://www.betaarchive.com/forum/viewtopic.php?t=41632
+Although various copies of `IBM PC DOS` can be found on the Internet, you should of course own a valid licence and the original media yourself.
 
+The upstream sources, versions and checksums are listed in [sources.conf](sources.conf) and [harness/sources.conf](harness/sources.conf). All third party components retain their respective terms and licenses. See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for further details.
 
+## Further reading
 
-A Thinkpad recovery utility, which also contains a subset of IBM DOS 7.1:
+Some useful references: [VOGONS](https://www.vogons.org/viewtopic.php?t=93030), [BetaArchive](https://www.betaarchive.com/forum/viewtopic.php?t=41632), [Wikipedia](https://en.wikipedia.org/wiki/IBM_PC_DOS#PC_DOS_7.1) and the [Internet Archive](https://archive.org/details/pcdos-71_202408/1596021768.or.13082.png).
 
-https://thinkpads.com/support/Thinkpad-Drivers/download.lenovo.com/lenovo/content/ddfm/R50e.html
-download:
-https://thinkpads.com/support/drivers/rnr31_rrd.exe
-
-See also: https://forum.thinkpads.com/viewtopic.php?p=381791&sid=4c539bc27119c868c5688c01b24e06dd#p381791

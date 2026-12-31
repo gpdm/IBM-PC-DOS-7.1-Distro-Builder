@@ -1,5 +1,16 @@
 #!/usr/bin/env bash
+#
 # IBM PC DOS 7.1 distribution builder.
+# ---------------------------------------------------------------------------
+# Copyright (C) 2026 Gianpaolo Del Matto (The Phintage Collector)
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software, distributed under the terms of
+# the GNU General Public License version 3 or any later version.
+#
+# This program is distributed WITHOUT ANY WARRANTY.
+# See the LICENSE file for details.
 
 set -euo pipefail
 export LC_ALL=C

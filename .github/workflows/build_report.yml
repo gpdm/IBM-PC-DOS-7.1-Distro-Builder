@@ -1,0 +1,65 @@
+name: Build Report
+run-name: Build Report @ ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Source commit SHA
+        required: true
+        type: string
+      result:
+        description: Private build job result
+        required: true
+        type: string
+      junit:
+        description: Build JUnit XML
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - name: Restore JUnit report
+        env:
+          JUNIT: ${{ inputs.junit }}
+        run: |
+          printf '%s' "$JUNIT" > BUILD.JUNIT.XML
+
+      - name: Render build report
+        uses: dorny/test-reporter@v3
+        with:
+          name: 'IBM-PC-DOS-7.1-Distro-Builder Build Report'
+          path: BUILD.JUNIT.XML
+          reporter: java-junit
+          report-title: 'IBM-PC-DOS-7.1-Distro-Builder Build Report'
+          use-actions-summary: true
+          list-suites: all
+          list-tests: all
+          collapsed: never
+          fail-on-error: true
+          fail-on-empty: true
+
+      - name: Upload JUnit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: BuildReport
+          path: BUILD.JUNIT.XML
+          if-no-files-found: error
+
+      - name: Verify private build result
+        if: ${{ !cancelled() && inputs.result != 'success' }}
+        run: exit 1

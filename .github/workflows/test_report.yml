@@ -1,0 +1,65 @@
+name: Regression Test Report
+run-name: Regression Test Report @ ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Source commit SHA
+        required: true
+        type: string
+      result:
+        description: Private test job result
+        required: true
+        type: string
+      junit:
+        description: Regression test JUnit XML
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - name: Restore JUnit report
+        env:
+          JUNIT: ${{ inputs.junit }}
+        run: |
+          printf '%s' "$JUNIT" > TEST.JUNIT.XML
+
+      - name: Render regression test report
+        uses: dorny/test-reporter@v3
+        with:
+          name: 'IBM-PC-DOS-7.1-Distro-Builder Regression Tests'
+          path: TEST.JUNIT.XML
+          reporter: java-junit
+          report-title: 'IBM-PC-DOS-7.1-Distro-Builder Regression Tests'
+          use-actions-summary: true
+          list-suites: all
+          list-tests: all
+          collapsed: never
+          fail-on-error: true
+          fail-on-empty: true
+
+      - name: Upload JUnit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestReport
+          path: TEST.JUNIT.XML
+          if-no-files-found: error
+
+      - name: Verify private test result
+        if: ${{ !cancelled() && inputs.result != 'success' }}
+        run: exit 1
