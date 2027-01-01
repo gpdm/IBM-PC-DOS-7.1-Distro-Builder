@@ -447,6 +447,7 @@ prepare_boot_payload () {
 # Function: copy_scenario_files
 # Copy scenario-specific files when present, otherwise the common files.
 # TEST.MK must always come from the scenario.
+# The optional PAYLOAD directory mirrors the guest filesystem.
 # Reused volumes require explicit overwrite, as before.
 copy_scenario_files () {
   local scenario="$1" img="$2" overwrite="${3:-no}"
@@ -482,6 +483,11 @@ copy_scenario_files () {
         die "scenario file does not fit: $file (${scenario##*/})"
     fi
   done
+
+  if [ -d "$scenario/PAYLOAD" ]; then
+    mcopy -o -s -i "$img" "$scenario/PAYLOAD"/* ::/ ||
+      die "cannot copy scenario payload: $id"
+  fi
 }
 
 # Function: prepare_images
@@ -985,15 +991,13 @@ run_windows_install () {
 
   volume="$(partition_volume "$disk")"
   reset_guest_logs "$volume"
-  copy_scenario_files "$scenario" "$volume" yes
 
   mmd -i "$volume" ::WINSETUP || die "cannot create Windows setup directory: ${disk##*/}"
   mcopy -s -i "$volume" "$WINDOWS_PAYLOAD_DIR"/* ::WINSETUP/ ||
     die "cannot copy Windows setup payload: ${disk##*/}"
   mdir -i "$volume" ::WINSETUP/SETUP.EXE > /dev/null ||
     die 'missing Windows SETUP.EXE in setup payload'
-  mcopy -o -i "$volume" "$scenario/SETUP.SHH" ::WINSETUP/SETUP.SHH ||
-    die 'cannot copy Windows setup answer file'
+  copy_scenario_files "$scenario" "$volume" yes
 
   run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
@@ -1020,8 +1024,6 @@ run_windows_start () {
     die 'missing Windows startup test file: WIN.COM'
   reset_guest_logs "$volume"
   copy_scenario_files "$scenario" "$volume" yes
-  mcopy -o -i "$volume" "$scenario/LOCALEXC.BAT" ::LOCALEXC.BAT ||
-    die 'cannot copy Windows local startup overrides'
 
   # RunExit ships as a standalone EXE rather than an archive.
   runexit="$(archive_name runexit)" || die 'missing RunExit source'
@@ -1056,14 +1058,6 @@ run_windows_benchmark () {
   mmd -i "$volume" ::WINCMD || die 'cannot create WinCmd directory'
   mcopy -s -i "$volume" "$wincmd"/* ::WINCMD/ ||
     die 'cannot copy WinCmd payload'
-  mcopy -o -i "$volume" "$scenario/WB95INST.WCM" ::HARNESS/WB95INST.WCM ||
-    die 'cannot copy WinBench 95 installation macro'
-  mcopy -o -i "$volume" "$scenario/WB95.INI" ::HARNESS/WB95.INI ||
-    die 'cannot copy WinBench 95 program configuration'
-  mcopy -o -i "$volume" "$scenario/RUNSTAB.INI" ::HARNESS/RUNSTAB.INI ||
-    die 'cannot copy WinBench 95 benchmark configuration'
-  mcopy -o -i "$volume" "$scenario/STABLE.WBS" ::HARNESS/STABLE.WBS ||
-    die 'cannot copy WinBench 95 benchmark configuration'
 
   run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
