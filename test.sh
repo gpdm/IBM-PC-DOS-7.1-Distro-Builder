@@ -573,9 +573,18 @@ collect_guest_logs () {
 }
 
 # Function: run_guest
+# Use the scenario-specific DOSBox configuration when present, otherwise the common file.
 # Always collect the DOS logs after the emulator has stopped.
 run_guest () {
-  local id="$1" img="$2" conf="$3" rc=0
+  local id="$1" img="$2" scenario="$3" rc=0
+  local conf="$scenario/dosbox.conf"
+
+  [ -d "$scenario" ] || die "missing scenario: $scenario"
+  if [ ! -f "$conf" ]; then
+    conf="$HARNESS_DIR/DISTFILES/dosbox.conf"
+  fi
+  [ -f "$conf" ] || die "missing DOSBox-X configuration: $conf"
+
   echo "Dispatching $id to DOSBox-X ..." | tee -a "$TEST_LOG"
   run_dosbox "$conf" "$id" || rc=$?
   collect_guest_logs "$img" "$id"
@@ -653,7 +662,7 @@ verify_partition () {
 run_floppy_test () {
   local id="$1" boot="$IMAGE_DIR/$2" scenario="$HARNESS_DIR/DISTFILES/$3"
 
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$boot" "$scenario"
   check_guest_pass "$boot" "$id"
   if [ -n "${4:-}" ]; then
     verify_system_files "$IMAGE_DIR/$4" floppy
@@ -665,13 +674,13 @@ run_floppy_test () {
 # Verify and boot the actual FORMAT /S or SYS result, without its donor.
 run_floppy_boot () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
-  local img="$IMAGE_DIR/$3" conf="$4"
+  local img="$IMAGE_DIR/$3"
 
   echo "Verifying $id: ${img##*/}" | tee -a "$TEST_LOG"
   copy_payload "$BOOT_PAYLOAD" "$img" "${SUPPORT_FILES[@]}" ||
     die "boot-check tools do not fit: ${img##*/}"
   copy_scenario_files "$scenario" "$img"
-  run_guest "$id" "$img" "$scenario/$conf"
+  run_guest "$id" "$img" "$scenario"
   check_guest_pass "$img" "$id"
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
@@ -694,10 +703,10 @@ reset_partition_test () {
 # Function: run_partition_phase
 # Reset guest state, run partitioning and verify the reboot checkpoints.
 run_partition_phase () {
-  local id="$1" boot="$2" conf="$3"
+  local id="$1" boot="$2" scenario="$3"
 
   reset_partition_test "$boot" "$id"
-  run_guest "$id" "$boot" "$conf"
+  run_guest "$id" "$boot" "$scenario"
   check_marker "$boot" PART.OK REBOOTED
   check_marker "$boot" WIPE.TAG WIPED
 }
@@ -705,10 +714,10 @@ run_partition_phase () {
 # Function: run_format_phase
 # Select the format phase and verify the guest result.
 run_format_phase () {
-  local id="$1" boot="$2" conf="$3"
+  local id="$1" boot="$2" scenario="$3"
 
   printf 'FORMAT\r\n' | mcopy -i "$boot" - ::RUNFMT.TAG
-  run_guest "$id" "$boot" "$conf"
+  run_guest "$id" "$boot" "$scenario"
   check_guest_pass "$boot" "$id"
 }
 
@@ -718,10 +727,10 @@ run_fat16_format () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
   local boot="$IMAGE_DIR/$3" disk="$IMAGE_DIR/$4"
 
-  run_partition_phase "$id" "$boot" "$scenario/${id}_dosbox-fdisk.conf"
+  run_partition_phase "$id" "$boot" "$scenario"
   verify_partition "$disk" 16 yes
 
-  run_format_phase "$id" "$boot" "$scenario/${id}_dosbox-format.conf"
+  run_format_phase "$id" "$boot" "$scenario"
   verify_hdd_image "$disk" 260,16,63 16
   verify_system_files "$disk" hd
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
@@ -733,9 +742,8 @@ run_fat32_format () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/$2"
   local boot="$IMAGE_DIR/${id}_HD_FORMAT32_BOOT.img"
   local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img"
-  local conf="$scenario/${id}_dosbox.conf"
 
-  run_partition_phase "$id" "$boot" "$conf"
+  run_partition_phase "$id" "$boot" "$scenario"
 
   verify_partition "$disk" 32 no
   echo "FDISK32 partition type: $MBR_TYPE, active flag: $MBR_ACTIVE" | tee -a "$TEST_LOG"
@@ -749,7 +757,7 @@ run_fat32_format () {
     echo "Unformatted target verified: ${disk##*/}" | tee -a "$TEST_LOG"
   fi
 
-  run_format_phase "$id" "$boot" "$conf"
+  run_format_phase "$id" "$boot" "$scenario"
   verify_hdd_image "$disk" 1023,32,63 32
   if [ "$id" = t0302 ]; then
     verify_system_files "$disk" hd
@@ -765,7 +773,7 @@ run_fat32_sys () {
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
   local file
 
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$boot" "$scenario"
   check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
 
@@ -785,7 +793,7 @@ run_fat32_format_sys () {
   local boot="$IMAGE_DIR/t0321_HD_FORMAT32_SYS_BOOT.img"
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
 
-  run_guest "$id" "$boot" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$boot" "$scenario"
   check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
   verify_system_files "$disk" hd
@@ -797,7 +805,7 @@ run_fat32_format_sys () {
 # After the boot check, install the DOS payload for subsequent tests.
 run_hdd_boot () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/$2"
-  local disk="$IMAGE_DIR/$3" conf="$4"
+  local disk="$IMAGE_DIR/$3"
   local volume
 
   volume="$(partition_volume "$disk")"
@@ -807,7 +815,7 @@ run_hdd_boot () {
     die "boot-check tools do not fit: ${disk##*/}"
   copy_scenario_files "$scenario" "$volume"
 
-  run_guest "$id" "$volume" "$scenario/$conf"
+  run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
 
   mmd -i "$volume" ::DOS || die "cannot create DOS directory: ${disk##*/}"
@@ -927,7 +935,7 @@ run_memory_test () {
   volume="$(partition_volume "$disk")"
   reset_guest_logs "$volume"
   copy_scenario_files "$scenario" "$volume" yes
-  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
   verify_xms_test "$id" "$mode" "$emm"
   if [ "$ram" = yes ]; then
@@ -961,7 +969,7 @@ run_setver_test () {
   [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
   copy_scenario_files "$scenario" "$volume" yes
 
-  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
@@ -987,7 +995,7 @@ run_windows_install () {
   mcopy -o -i "$volume" "$scenario/SETUP.SHH" ::WINSETUP/SETUP.SHH ||
     die 'cannot copy Windows setup answer file'
 
-  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
 
   # Require installed files, not merely a return from the Setup program.
@@ -1020,7 +1028,7 @@ run_windows_start () {
   mcopy -o -i "$volume" "$CACHE_DIR/$runexit" ::HARNESS/RUNEXIT.EXE ||
     die 'cannot copy RunExit'
 
-  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
@@ -1057,7 +1065,7 @@ run_windows_benchmark () {
   mcopy -o -i "$volume" "$scenario/STABLE.WBS" ::HARNESS/STABLE.WBS ||
     die 'cannot copy WinBench 95 benchmark configuration'
 
-  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  run_guest "$id" "$volume" "$scenario"
   check_guest_pass "$volume" "$id"
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
@@ -1083,26 +1091,26 @@ run_tests () {
     t01xx_FLOPPY/t0111_SYS t0111_FLOPPY_SYS_TARGET.img
 
   "$action" t0121 run_floppy_boot t01xx_FLOPPY/t0121_BOOT_FORMAT \
-    t0101_FLOPPY_FORMAT_TARGET.img t0121_dosbox-format.conf
+    t0101_FLOPPY_FORMAT_TARGET.img
   "$action" t0122 run_floppy_boot t01xx_FLOPPY/t0122_BOOT_SYS \
-    t0111_FLOPPY_SYS_TARGET.img t0122_dosbox-sys.conf
+    t0111_FLOPPY_SYS_TARGET.img
 
   "$action" t0201 run_fat16_format t02xx_HDD_FAT16/t0201_FORMAT \
     t0201_HD_FORMAT_BOOT.img t0201_HD_FORMAT_TARGET.img
   "$action" t0211 run_fat16_format t02xx_HDD_FAT16/t0211_SYS \
     t0211_HD_SYS_BOOT.img t0211_HD_SYS_TARGET.img
   "$action" t0221 run_hdd_boot t02xx_HDD_FAT16/t0221_BOOT_FORMAT \
-    t0201_HD_FORMAT_TARGET.img t0221_dosbox.conf
+    t0201_HD_FORMAT_TARGET.img
   "$action" t0222 run_hdd_boot t02xx_HDD_FAT16/t0222_BOOT_SYS \
-    t0211_HD_SYS_TARGET.img t0222_dosbox.conf
+    t0211_HD_SYS_TARGET.img
   "$action" t0301 run_fat32_format t0301_FORMAT32
   "$action" t0302 run_fat32_format t0302_FORMAT32_SYS
   "$action" t0311 run_fat32_sys
   "$action" t0321 run_fat32_format_sys
   "$action" t0331 run_hdd_boot t03xx_HDD_FAT32/t0331_BOOT \
-    t0301_HD_FORMAT32_TARGET.img t0331_dosbox.conf
+    t0301_HD_FORMAT32_TARGET.img
   "$action" t0332 run_hdd_boot t03xx_HDD_FAT32/t0332_BOOT \
-    t0302_HD_FORMAT32_TARGET.img t0332_dosbox.conf
+    t0302_HD_FORMAT32_TARGET.img
   run_memory_tests "$action"
   "$action" t0501 run_setver_test
   "$action" t1001 run_windows_install
