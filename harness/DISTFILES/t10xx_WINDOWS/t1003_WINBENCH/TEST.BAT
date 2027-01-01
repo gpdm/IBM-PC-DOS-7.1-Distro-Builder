@@ -10,17 +10,20 @@ IF ERRORLEVEL 1 GOTO END
 
 REM Install ZD WinBench 95
 WIN C:\HARNESS\RUNEXIT /LOG C:\WINCMD\WINCMD.EXE C:\HARNESS\WB95INST.WCM
-REM must save away RUNEXIT log before we enter WMAKE as we run RUNEXIT again
-REM in a few moments, which would overwrite the previous log otherwise.
-COPY C:\RUNEXIT.LOG %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\WB95INST.LOG
+REM Save away RUNEXIT log before we do the next unattended RUNEXIT for the benchmark
+REM NOTE: WB95INST.WCM creates %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\WB95INST.LOG already,
+REM       that's why the current RUNEXIT.LOG needs to be appended to it
+TYPE C:\RUNEXIT.LOG >> %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\WB95INST.LOG
 
 REM Configure ZD WinBench 95
 COPY /Y C:\HARNESS\WB95.INI C:\WINDOWS\WB95.INI
 
 REM Run the WinBench 95 benchmark
 WIN C:\HARNESS\RUNEXIT /LOG C:\ZDBENCH\WB95\WB95.EXE AUTO C:\HARNESS\RUNSTAB.INI
-REM And again, saving away the RUNEXIT log
-COPY C:\RUNEXIT.LOG %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\WBBENCH.LOG
+REM And again, saving away the RUNEXIT log.
+REM And again, append to the target, as  %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\WBRESULT.LOG
+REM is created by the actual WinBench benchmark run.
+TYPE C:\RUNEXIT.LOG >> %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\WBRESULT.LOG
 
 WMAKE -f TEST.MK test
 :END
