@@ -11,7 +11,6 @@ prep: .SYMBOLIC
     @if not exist $(LOG_ROOT_DIR)\NUL mkdir $(LOG_ROOT_DIR)
     @if not exist $(TEST_ROOT_DIR)\NUL mkdir $(TEST_ROOT_DIR)
     @if not exist $(ARTIFACTS_DIR)\NUL mkdir $(ARTIFACTS_DIR)
-    @if exist $(TESTLOG) del $(TESTLOG)
 
 t10xx: .SYMBOLIC
     @echo [t10xx] WINDOWS: Windows installation and compatibility >> $(TESTLOG)
