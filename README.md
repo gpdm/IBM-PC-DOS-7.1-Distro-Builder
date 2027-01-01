@@ -29,14 +29,18 @@ Further patches will follow as I come across things that need fixing. For more d
 
 ### Prerequisites
 
-Requirements: Bash 3.2 or newer, curl, unzip, 7-Zip (`7zz`), mtools, Deark, xxd, patch and standard shell and checksum utilities, including `shasum`. For regression testing, DOSBox-X and GNU diffutils are required as well. The DOS test utilities themselves are fetched automatically.
+Requirements: Bash 3.2 or newer, curl, bsdtar (libarchive), mtools and standard shell and checksum utilities, including `shasum`. Building also requires Deark, xxd and patch. For regression testing, DOSBox-X and GNU diffutils are required. The test utilities are fetched automatically.
 
 Install the additional dependencies, for example:
 
 #### macOS (Homebrew)
 
 ```sh
-brew install mtools sevenzip deark
+brew install mtools deark
+
+# If bsdtar is not available
+brew install libarchive
+export PATH="$(brew --prefix libarchive)/bin:$PATH"
 
 # Regression tests
 brew install diffutils dosbox-x
@@ -52,8 +56,8 @@ The remaining standard tools are usually already available on macOS. Make sure G
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y mtools curl unzip libdigest-sha-perl \
-  7zip-standalone xxd patch git build-essential
+sudo apt-get install -y mtools curl libarchive-tools libdigest-sha-perl \
+  xxd patch git build-essential
 ```
 
 For Deark, I use version 1.7.3 in my CI builds. If it is not available through your package manager, build it from source:
@@ -84,13 +88,28 @@ export PATH="$HOME/.local/venvs/pcdos-uv/bin:$PATH"
 
 For unattended runs without a graphical desktop, install `xvfb` and `xauth` and use `xvfb-run -a ./test.sh`.
 
+### Original source files
+
+Before building, create the `BUILD/cache/` directory and provide your own copies of the following files:
+
+| File | Contents |
+| --- | --- |
+| `pcdos2000.iso` | Original IBM PC DOS 2000 CD image, containing `DOSFILES/` and `IMAGES/`. |
+| `w311inst.zip` | Windows 3.11 installation files. |
+
+To prepare `w311inst.zip`, copy the contents of all original Windows 3.11 installation floppy disks into a single common directory. Create a ZIP archive of the contents of that directory, so that `SETUP.EXE` and the remaining installation files reside directly in the root of the archive, rather than in separate disk directories.
+
+Place both files in `BUILD/cache/`.
+
+Both files are marked as local in [sources.conf](sources.conf). The builder neither downloads them nor checks their checksums. All other build inputs are downloaded and verified as defined in the source table.
+
 ### Build
 
 ```sh
 ./build.sh
 ```
 
-The builder downloads and verifies the archives listed in [sources.conf](sources.conf), assembles the DOS files and applies the binary patches. Use `--no-refresh` to reuse verified downloads in `BUILD/cache/`.
+The builder extracts the source archives using bsdtar, assembles the DOS files and applies the binary patches. Windows 3.11 setup files are extracted for the regression tests. Use `--no-refresh` to reuse verified downloads in `BUILD/cache/`.
 
 Some original executables are compressed with PKLITE or other packers. Deark decompresses those that need patching where supported. The other executables are left as supplied. The framework supports UPX, but patched executables are not recompressed at present.
 
@@ -105,6 +124,8 @@ After building the payload, run:
 ```
 
 The test harness creates its own floppy and hard disk images and runs the tests in DOSBox-X. It covers system transfer and booting from floppy and FAT16 and FAT32 hard disks, HIMEM, EMM386, XMS RAM disks and SETVER.
+
+The Windows tests include unattended installation and starting and exiting Windows 3.11, followed by a WinBench 95 stability test. I'm not interested in benchmark scores here, but in whether the patched HIMEM let's us properly run Windows, and that PC DOS 7.1 remains generally stable under a sustained Windows workload.
 
 If DOSBox-X is not installed in the default macOS application location, set `DOSBOX_BIN` to the path of its executable.
 
@@ -129,14 +150,14 @@ Build and test logs are written to `LOGS/BUILD/` and `LOGS/TEST/` respectively.
 
 ## Sources and licensing
 
-I only provide the build framework, test harness and patches, not a ready to use PC DOS distribution. No original IBM DOS binaries are included in this repository.
+I only provide the build framework, test harness and patches, not a ready to use PC DOS distribution. No original IBM DOS or Microsoft Windows binaries are included in this repository.
 The build framework "IBM PC DOS 7.1 Distribution Builder" is free software distributed under the terms of the GNU General Public License, version 3 or any later version (GPL-3.0-or-later).
 
 Copyright (C) 2026 Gianpaolo Del Matto (THE PHINTAGE COLLECTOR).
 
 See [LICENSE](LICENSE) for the full license text.
 
-Although various copies of `IBM PC DOS` can be found on the Internet, you should of course own a valid licence and the original media yourself.
+Although various copies of IBM PC DOS and Microsoft Windows can be found on the Internet, you should of course own valid licences and the original media yourself.
 
 The upstream sources, versions and checksums are listed in [sources.conf](sources.conf) and [harness/sources.conf](harness/sources.conf). All third party components retain their respective terms and licenses. See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for further details.
 
