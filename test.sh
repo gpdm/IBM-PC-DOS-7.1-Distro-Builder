@@ -342,7 +342,7 @@ read_fat_type () {
 # - $3: Filesystem (none, 16 or 32)
 verify_hdd_image () {
   local img="$1" chs="$2" fat="$3"
-  local cylinders heads sectors actual_fat
+  local cylinders heads sectors actual_fat volume
 
   IFS=',' read -r cylinders heads sectors <<< "$chs"
   [ -f "$img" ] || die "missing image: ${img##*/}"
@@ -358,8 +358,8 @@ verify_hdd_image () {
   [ "$actual_fat" = "$fat" ] ||
     die "unexpected filesystem in ${img##*/}: FAT${actual_fat}, expected FAT${fat}"
 
-  printf 'drive t: file="%s" partition=1\n' "$img" > "$TEST_DIR/mtoolsrc"
-  MTOOLSRC="$TEST_DIR/mtoolsrc" mdir t: > /dev/null || die "cannot access image: ${img##*/}"
+  volume="$(partition_volume "$img" no)"
+  mdir -i "$volume" ::/ > /dev/null || die "cannot access image: ${img##*/}"
 }
 
 # Function: prepare_hdd_images
@@ -619,24 +619,19 @@ check_marker () {
 # Function: verify_system_files
 # Keep each image's binary readbacks in its own directory.
 verify_system_files () {
-  local img="$1" kind="$2" file name readback
+  local img="$1" kind="$2" file name readback volume="$1"
   name="${img##*/}"
   readback="$READBACK_DIR/${name%.img}"
   mkdir -p "$readback"
 
   if [ "$kind" = hd ]; then
-    printf 'drive t: file="%s" partition=1\n' "$img" > "$TEST_DIR/mtoolsrc"
+    volume="$(partition_volume "$img" no)"
   fi
 
   for file in IBMBIO.COM IBMDOS.COM COMMAND.COM; do
     rm -f "$readback/$file"
-    if [ "$kind" = hd ]; then
-      MTOOLSRC="$TEST_DIR/mtoolsrc" mcopy "t:/$file" "$readback/$file" ||
-        die "cannot read back $file from $name"
-    else
-      mcopy -i "$img" "::$file" "$readback/$file" ||
-        die "cannot read back $file from $name"
-    fi
+    mcopy -i "$volume" "::$file" "$readback/$file" ||
+      die "cannot read back $file from $name"
     cmp -s "$BOOT_PAYLOAD/$file" "$readback/$file" ||
       die "system file mismatch: $name: $file"
     echo "Readback verified: $name: $file" | tee -a "$TEST_LOG"
@@ -747,7 +742,7 @@ run_fat16_format () {
 run_fat32_format () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/$2"
   local boot="$IMAGE_DIR/${id}_HD_FORMAT32_BOOT.img"
-  local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img"
+  local disk="$IMAGE_DIR/${id}_HD_FORMAT32_TARGET.img" volume
 
   run_partition_phase "$id" "$boot" "$scenario"
 
@@ -756,8 +751,8 @@ run_fat32_format () {
 
   if [ "$id" = t0302 ]; then
     # The first FORMAT32 must operate on an unformatted partition.
-    printf 'drive t: file="%s" partition=1\n' "$disk" > "$TEST_DIR/mtoolsrc"
-    if MTOOLSRC="$TEST_DIR/mtoolsrc" mdir t: > /dev/null 2>&1; then
+    volume="$(partition_volume "$disk" no)"
+    if mdir -i "$volume" ::/ > /dev/null 2>&1; then
       die "FAT32 target already formatted: ${disk##*/}"
     fi
     echo "Unformatted target verified: ${disk##*/}" | tee -a "$TEST_LOG"
@@ -777,14 +772,15 @@ run_fat32_sys () {
   local id="$1" scenario="$HARNESS_DIR/DISTFILES/t03xx_HDD_FAT32/t0311_SYS"
   local boot="$IMAGE_DIR/t0311_HD_SYS_BOOT.img"
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
-  local file
+  local file volume
 
   run_guest "$id" "$boot" "$scenario"
   check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
+  volume="$(partition_volume "$disk" no)"
 
   for file in IBMBIO.COM IBMDOS.COM COMMAND.COM; do
-    if MTOOLSRC="$TEST_DIR/mtoolsrc" mdir -a "t:/$file" > /dev/null 2>&1; then
+    if mdir -a -i "$volume" "::$file" > /dev/null 2>&1; then
       die "SYS unexpectedly transferred $file to ${disk##*/}"
     fi
     echo "System file absent as expected: ${disk##*/}: $file" | tee -a "$TEST_LOG"
@@ -835,14 +831,17 @@ run_hdd_boot () {
 
 
 # Function: partition_volume
-# Resolve the active boot partition as an mtools disk.img@@byte_offset volume.
+# Resolve the first partition as an mtools disk.img@@byte_offset volume.
+# Require an active partition by default; filesystem checks may pass no.
 partition_volume () {
-  local disk="$1"
+  local disk="$1" require_active="${2:-yes}"
 
   read_mbr "$disk"
 
-  [ "$MBR_ACTIVE" = 80 ] ||
-    die "primary partition is not active: ${disk##*/}"
+  if [ "$require_active" = yes ]; then
+    [ "$MBR_ACTIVE" = 80 ] ||
+      die "primary partition is not active: ${disk##*/}"
+  fi
 
   [ "$MBR_OFFSET" -gt 0 ] ||
     die "invalid partition offset: ${disk##*/}"
