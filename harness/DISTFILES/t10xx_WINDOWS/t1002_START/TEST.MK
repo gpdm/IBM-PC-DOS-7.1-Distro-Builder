@@ -1,15 +1,16 @@
 # Case: t1002 t1002_START
-LOGS = C:\LOGS\TEST
-ARTIFACTS = $(LOGS)\ARTIFACT
-TESTLOG = $(LOGS)\TEST.LOG
+LOG_ROOT_DIR = $(BOOT_DRIVE)\LOGS
+TEST_ROOT_DIR = $(LOG_ROOT_DIR)\TEST
+ARTIFACTS_DIR = $(TEST_ROOT_DIR)\ARTIFACT
+TESTLOG = $(TEST_ROOT_DIR)\TEST.LOG
 
 all: test .SYMBOLIC
 start: prep t10xx t1002 .SYMBOLIC
 
 prep: .SYMBOLIC
-    @if not exist C:\LOGS\NUL mkdir C:\LOGS
-    @if not exist $(LOGS)\NUL mkdir $(LOGS)
-    @if not exist $(ARTIFACTS)\NUL mkdir $(ARTIFACTS)
+    @if not exist $(LOG_ROOT_DIR)\NUL mkdir $(LOG_ROOT_DIR)
+    @if not exist $(TEST_ROOT_DIR)\NUL mkdir $(TEST_ROOT_DIR)
+    @if not exist $(ARTIFACTS_DIR)\NUL mkdir $(ARTIFACTS_DIR)
     @if exist $(TESTLOG) del $(TESTLOG)
 
 t10xx: .SYMBOLIC
@@ -19,9 +20,9 @@ t1002: .SYMBOLIC
     @echo [t1002] Windows startup and shutdown >> $(TESTLOG)
 
 test: .SYMBOLIC
-    @echo Windows returned to DOS >> $(ARTIFACTS)\T1002.LOG
-    TYPE C:\RUNEXIT.LOG >> $(ARTIFACTS)\T1002.LOG
-    FIND "Application has started" C:\RUNEXIT.LOG
-    FIND "Application has ended" C:\RUNEXIT.LOG
-    CALL NFIND.BAT C:\RUNEXIT.LOG "Unable to exit Windows"
+    @echo Windows returned to DOS >> $(ARTIFACTS_DIR)\T1002.LOG
+    TYPE C:\RUNEXIT.LOG >> $(ARTIFACTS_DIR)\T1002.LOG
+    FIND "Application has started" $(ARTIFACTS_DIR)\T1002.LOG
+    FIND "Application has ended" $(ARTIFACTS_DIR)\T1002.LOG
+    CALL NFIND.BAT $(ARTIFACTS_DIR)\T1002.LOG "Unable to exit Windows"
     @echo [t1002] PASSED >> $(TESTLOG)
