@@ -33,7 +33,16 @@ for scenario in "$HARNESS_DIR"/DISTFILES/t??xx_*/t????_*; do
   printf '  %s) %s\n' "$id" "${description:-${name#*_}}"
 done
 
+last_run="$PROJECT_DIR/BUILD/test/LASTRUN"
+if [ -s "$last_run" ] && IFS='|' read -r last_id _ < "$last_run"; then
+  printf '  I) Inspect last test (%s)\n' "$last_id"
+fi
+
 echo
-read -r -p "Test ID (e.g. t0201): " id
+read -r -p "Test ID or I (e.g. t0201): " id
+
+case "$id" in
+  I|i) exec "$PROJECT_DIR/test.sh" --inspect ;;
+esac
 
 exec "$PROJECT_DIR/test.sh" --no-refresh --clean-metadata --interactive "$id"

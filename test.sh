@@ -23,6 +23,7 @@ BUILD_DIR="$PROJECT_DIR/BUILD"
 CACHE_DIR="$BUILD_DIR/cache"
 TEST_DIR="$BUILD_DIR/test"
 IMAGE_DIR="$TEST_DIR/images"
+LAST_RUN="$TEST_DIR/LASTRUN"
 BOOT_PAYLOAD="$TEST_DIR/boot-payload"
 READBACK_DIR="$TEST_DIR/readback"
 LOG_DIR="$PROJECT_DIR/LOGS/TEST"
@@ -53,6 +54,7 @@ TEST_ROWS=()
 TEST_ORDER=""
 SELECTED_TESTS=""
 INTERACTIVE_TEST=""
+INSPECT_MODE=no
 MEMORY_HDD_PREPARED=no
 
 source "$PROJECT_DIR/lib/build/common.sh"
@@ -67,11 +69,13 @@ usage () {
   cat <<'USAGE'
 Usage: ./test.sh [--interactive tXXXX] [--refresh | --no-refresh]
                  [--clean-metadata | --no-clean-metadata]
+       ./test.sh --inspect
        ./test.sh --version
        ./test.sh --help
 
   --interactive tXXXX  Run only the selected test and its precursors.
                        Precursors run automatically; the selected test runs interactively.
+  --inspect            Boot the last dispatched test without preparation or automatic tests.
   --refresh            Download all source archives again without asking.
   --no-refresh         Reuse verified cached archives; download missing or invalid ones.
   --clean-metadata     Delete macOS metadata files without asking.
@@ -95,11 +99,17 @@ parse_test_args () {
         INTERACTIVE_TEST="$2"
         shift
         ;;
+      --inspect)
+        [ "$INSPECT_MODE" = no ] || die 'duplicate --inspect option'
+        INSPECT_MODE=yes
+        ;;
       *) common_args+=("$1") ;;
     esac
     shift
   done
 
+  [ "$INSPECT_MODE" = no ] || [ -z "$INTERACTIVE_TEST" ] ||
+    die '--inspect and --interactive are mutually exclusive'
   parse_args ${common_args[@]+"${common_args[@]}"}
 }
 
@@ -444,6 +454,33 @@ prepare_boot_payload () {
   mattrib -i "$IMAGE_DIR/t0001_BOOT.img" +h +s +r ::IBMBIO.COM ::IBMDOS.COM
 }
 
+# Function: interactive_autoexec
+# Read AUTOEXEC.BAT from stdin and generate the interactive or inspect variant.
+# Replace the previous interactive header and shutdown section on repeated inspection.
+interactive_autoexec () {
+  local id="$1" session="$2"
+
+  printf '%s\r\n' "@SET INTERACTIVE_TEST=$id"
+
+  awk -v session="$session" '
+    { sub(/\r$/, "") }
+    /^@SET INTERACTIVE_TEST=/ { next }
+    /^:REBOOT[[:space:]]*$/ { exit }
+    session == "INSPECT" && /^CALL TEST\.BAT[[:space:]]*$/ { next }
+    { printf "%s\r\n", $0 }
+  ' || return 1
+
+  printf '%s\r\n' ':REBOOT' \
+    "ECHO Test $id is running in $session MODE, automatic shutdown is disabled." \
+    'ECHO.' \
+    'ECHO ... run "TEST.BAT" to run tests' \
+    'ECHO ... check logs in %BOOT_DRIVE%\LOGS' \
+    'ECHO ... run "FDAPM POWEROFF" to exit when done' \
+    'ECHO.' \
+    "PROMPT [$session MODE] \$P\$G" \
+    ':END'
+}
+
 # Function: copy_scenario_files
 # Copy scenario-specific files when present, otherwise the common files.
 # TEST.MK must always come from the scenario.
@@ -461,19 +498,7 @@ copy_scenario_files () {
     fi
     [ -f "$dir/$file" ] || die "missing scenario file: $file (${scenario##*/})"
     if [ "$file" = AUTOEXEC.BAT ] && [ "$INTERACTIVE_TEST" = "$id" ]; then
-      {
-        printf '%s\r\n' "@SET INTERACTIVE_TEST=$id"
-        sed '/^:REBOOT[[:space:]]*$/,$d' "$dir/$file" &&
-          printf '%s\r\n' ':REBOOT' \
-            "ECHO Test $id is running in interactive mode, automatic shutdown is disabled." \
-            'ECHO.' \
-            'ECHO ... run "TEST.BAT" to rerun tests' \
-            'ECHO ... check logs in %BOOT_DRIVE%\LOGS' \
-            'ECHO ... run "FDAPM POWEROFF" to exit when done' \
-            'ECHO.' \
-            'PROMPT [INTERACTIVE MODE] $P$G' \
-            ':END'
-      } | mcopy -o -i "$img" - "::$file" ||
+      interactive_autoexec "$id" INTERACTIVE < "$dir/$file" | mcopy -o -i "$img" - "::$file" ||
         die "cannot copy interactive scenario file: $file ($id)"
     elif [ "$overwrite" = yes ]; then
       mcopy -o -i "$img" "$dir/$file" "::$file" ||
@@ -580,10 +605,10 @@ collect_guest_logs () {
 
 # Function: run_guest
 # Use the scenario-specific DOSBox configuration when present, otherwise the common file.
-# Always collect the DOS logs after the emulator has stopped.
+# Collect DOS logs after a test; inspection leaves the host results unchanged.
 run_guest () {
   local id="$1" img="$2" scenario="$3" rc=0
-  local conf="$scenario/dosbox.conf"
+  local conf="$scenario/dosbox.conf" autoexec
 
   [ -d "$scenario" ] || die "missing scenario: $scenario"
   if [ ! -f "$conf" ]; then
@@ -591,10 +616,39 @@ run_guest () {
   fi
   [ -f "$conf" ] || die "missing DOSBox-X configuration: $conf"
 
-  echo "Dispatching $id to DOSBox-X ..." | tee -a "$TEST_LOG"
+  if [ "$INSPECT_MODE" = yes ]; then
+    echo "Inspecting $id: ${img##*/}"
+    # Complete the read before opening the same image for writing.
+    autoexec="$(mtype -i "$img" ::AUTOEXEC.BAT)" ||
+      die "cannot read AUTOEXEC.BAT: $img"
+    printf '%s\n' "$autoexec" | interactive_autoexec "$id" INSPECT |
+      mcopy -o -i "$img" - ::AUTOEXEC.BAT ||
+      die "cannot copy inspect AUTOEXEC.BAT: $img"
+  else
+    echo "Dispatching $id to DOSBox-X ..." | tee -a "$TEST_LOG"
+    printf '%s|%s|%s\n' "$id" "${img##*/}" "${scenario#"$HARNESS_DIR/DISTFILES/"}" > "$LAST_RUN"
+  fi
+
   run_dosbox "$conf" "$id" || rc=$?
-  collect_guest_logs "$img" "$id"
+  [ "$INSPECT_MODE" = yes ] || collect_guest_logs "$img" "$id"
   [ "$rc" -eq 0 ] || die "DOSBox-X failed: $id"
+}
+
+# Function: inspect_last_test
+# Boot the last dispatched guest in place without preparing media or running tests.
+inspect_last_test () {
+  local img scenario
+
+  [ -s "$LAST_RUN" ] || die 'no previous test available for inspection'
+  IFS='|' read -r INTERACTIVE_TEST img scenario < "$LAST_RUN" ||
+    die 'cannot read last test state'
+  [[ "$INTERACTIVE_TEST" =~ ^t[0-9]{4}$ ]] && [ -n "$img" ] && [ -n "$scenario" ] ||
+    die 'invalid last test state'
+
+  img="$IMAGE_DIR/$img"
+  [ -f "${img%%@@*}" ] || die "missing test image: ${img%%@@*}"
+
+  run_guest "$INTERACTIVE_TEST" "$img" "$HARNESS_DIR/DISTFILES/$scenario"
 }
 
 # Function: check_guest_pass
@@ -1116,6 +1170,13 @@ run_tests () {
 # -----------------------
 
 parse_test_args "$@"
+if [ "$INSPECT_MODE" = yes ]; then
+  check_tools mtype "$DOSBOX_BIN"
+  acquire_lock
+  inspect_last_test
+  exit 0
+fi
+
 load_tests
 select_tests
 check_tools od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
