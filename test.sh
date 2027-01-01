@@ -208,13 +208,14 @@ select_tests () {
 }
 
 # Function: run_case
-# Keep explicitly disabled tests visible to the existing JUnit reporter.
+# Report the final outcome after the selected runner finishes.
 run_case () {
   local id="$1" runner="$2"
   shift 2
 
   if test_selected "$id"; then
     "$runner" "$id" "$@"
+    echo "[$id] PASSED" | tee -a "$TEST_LOG"
   else
     echo "[$id] DISABLED" | tee -a "$TEST_LOG"
   fi
@@ -528,25 +529,19 @@ prepare_images () {
   echo "Preparing boot payload..."
   prepare_boot_payload
 
-  for scenario in t01xx_FLOPPY/t0101_FORMAT t01xx_FLOPPY/t0111_SYS \
-                  t02xx_HDD_FAT16/t0201_FORMAT t02xx_HDD_FAT16/t0211_SYS \
-                  t03xx_HDD_FAT32/t0301_FORMAT32 t03xx_HDD_FAT32/t0302_FORMAT32_SYS \
-                  t03xx_HDD_FAT32/t0311_SYS \
-                  t03xx_HDD_FAT32/t0321_FORMAT32_SYS; do
-    case "$scenario" in
-      t01xx_FLOPPY/t0101_FORMAT) name=t0101_FLOPPY_FORMAT_BOOT.img ;;
-      t01xx_FLOPPY/t0111_SYS)    name=t0111_FLOPPY_SYS_BOOT.img ;;
-      t02xx_HDD_FAT16/t0201_FORMAT) name=t0201_HD_FORMAT_BOOT.img ;;
-      t02xx_HDD_FAT16/t0211_SYS)    name=t0211_HD_SYS_BOOT.img ;;
-      t03xx_HDD_FAT32/t0301_FORMAT32) name=t0301_HD_FORMAT32_BOOT.img ;;
-      t03xx_HDD_FAT32/t0302_FORMAT32_SYS) name=t0302_HD_FORMAT32_BOOT.img ;;
-      t03xx_HDD_FAT32/t0311_SYS) name=t0311_HD_SYS_BOOT.img ;;
-      t03xx_HDD_FAT32/t0321_FORMAT32_SYS) name=t0321_HD_FORMAT32_SYS_BOOT.img ;;
-    esac
-
+  while IFS='|' read -r name scenario <&3; do
     cp "$IMAGE_DIR/t0001_BOOT.img" "$IMAGE_DIR/$name"
     copy_scenario_files "$HARNESS_DIR/DISTFILES/$scenario" "$IMAGE_DIR/$name"
-  done
+  done 3<<'IMAGES'
+t0101_FLOPPY_FORMAT_BOOT.img|t01xx_FLOPPY/t0101_FORMAT
+t0111_FLOPPY_SYS_BOOT.img|t01xx_FLOPPY/t0111_SYS
+t0201_HD_FORMAT_BOOT.img|t02xx_HDD_FAT16/t0201_FORMAT
+t0211_HD_SYS_BOOT.img|t02xx_HDD_FAT16/t0211_SYS
+t0301_HD_FORMAT32_BOOT.img|t03xx_HDD_FAT32/t0301_FORMAT32
+t0302_HD_FORMAT32_BOOT.img|t03xx_HDD_FAT32/t0302_FORMAT32_SYS
+t0311_HD_SYS_BOOT.img|t03xx_HDD_FAT32/t0311_SYS
+t0321_HD_FORMAT32_SYS_BOOT.img|t03xx_HDD_FAT32/t0321_FORMAT32_SYS
+IMAGES
 
   copy_scenario_files "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img"
 }
@@ -605,9 +600,9 @@ collect_guest_logs () {
 
 # Function: run_guest
 # Use the scenario-specific DOSBox configuration when present, otherwise the common file.
-# Collect DOS logs after a test; inspection leaves the host results unchanged.
+# Collect DOS logs and require guest success by default; inspection leaves host results unchanged.
 run_guest () {
-  local id="$1" img="$2" scenario="$3" rc=0
+  local id="$1" img="$2" scenario="$3" require_pass="${4:-yes}" rc=0
   local conf="$scenario/dosbox.conf" autoexec
 
   [ -d "$scenario" ] || die "missing scenario: $scenario"
@@ -632,6 +627,9 @@ run_guest () {
   run_dosbox "$conf" "$id" || rc=$?
   [ "$INSPECT_MODE" = yes ] || collect_guest_logs "$img" "$id"
   [ "$rc" -eq 0 ] || die "DOSBox-X failed: $id"
+  if [ "$INSPECT_MODE" = no ] && [ "$require_pass" = yes ]; then
+    check_guest_pass "$img" "$id"
+  fi
 }
 
 # Function: inspect_last_test
@@ -718,11 +716,9 @@ run_floppy_test () {
   local id="$1" boot="$IMAGE_DIR/$2" scenario="$HARNESS_DIR/DISTFILES/$3"
 
   run_guest "$id" "$boot" "$scenario"
-  check_guest_pass "$boot" "$id"
   if [ -n "${4:-}" ]; then
     verify_system_files "$IMAGE_DIR/$4" floppy
   fi
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_floppy_boot
@@ -736,8 +732,6 @@ run_floppy_boot () {
     die "boot-check tools do not fit: ${img##*/}"
   copy_scenario_files "$scenario" "$img"
   run_guest "$id" "$img" "$scenario"
-  check_guest_pass "$img" "$id"
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: reset_partition_test
@@ -761,7 +755,7 @@ run_partition_phase () {
   local id="$1" boot="$2" scenario="$3"
 
   reset_partition_test "$boot" "$id"
-  run_guest "$id" "$boot" "$scenario"
+  run_guest "$id" "$boot" "$scenario" no
   check_marker "$boot" PART.OK REBOOTED
   check_marker "$boot" WIPE.TAG WIPED
 }
@@ -773,7 +767,6 @@ run_format_phase () {
 
   printf 'FORMAT\r\n' | mcopy -i "$boot" - ::RUNFMT.TAG
   run_guest "$id" "$boot" "$scenario"
-  check_guest_pass "$boot" "$id"
 }
 
 # Function: run_fat16_format
@@ -788,7 +781,6 @@ run_fat16_format () {
   run_format_phase "$id" "$boot" "$scenario"
   verify_hdd_image "$disk" 260,16,63 16
   verify_system_files "$disk" hd
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_fat32_format
@@ -817,7 +809,6 @@ run_fat32_format () {
   if [ "$id" = t0302 ]; then
     verify_system_files "$disk" hd
   fi
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_fat32_sys
@@ -829,7 +820,6 @@ run_fat32_sys () {
   local file volume
 
   run_guest "$id" "$boot" "$scenario"
-  check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
   volume="$(partition_volume "$disk" no)"
 
@@ -839,7 +829,6 @@ run_fat32_sys () {
     fi
     echo "System file absent as expected: ${disk##*/}: $file" | tee -a "$TEST_LOG"
   done
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_fat32_format_sys
@@ -850,10 +839,8 @@ run_fat32_format_sys () {
   local disk="$IMAGE_DIR/t0301_HD_FORMAT32_TARGET.img"
 
   run_guest "$id" "$boot" "$scenario"
-  check_guest_pass "$boot" "$id"
   verify_hdd_image "$disk" 1023,32,63 32
   verify_system_files "$disk" hd
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_hdd_boot
@@ -872,15 +859,12 @@ run_hdd_boot () {
   copy_scenario_files "$scenario" "$volume"
 
   run_guest "$id" "$volume" "$scenario"
-  check_guest_pass "$volume" "$id"
 
   mmd -i "$volume" ::DOS || die "cannot create DOS directory: ${disk##*/}"
   mcopy -s -i "$volume" "$DOS_PAYLOAD_DIR"/* ::DOS/ ||
     die "cannot copy DOS payload: ${disk##*/}"
   mcopy -i "$volume" "$DOS_PAYLOAD_DIR/WINA20.386" ::WINA20.386 ||
     die "cannot copy WINA20.386: ${disk##*/}"
-    
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 
@@ -995,26 +979,10 @@ run_memory_test () {
   reset_guest_logs "$volume"
   copy_scenario_files "$scenario" "$volume" yes
   run_guest "$id" "$volume" "$scenario"
-  check_guest_pass "$volume" "$id"
   verify_xms_test "$id" "$mode" "$emm"
   if [ "$ram" = yes ]; then
     verify_ramdrive_readback "$id" "$volume"
   fi
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
-}
-
-# Function: run_memory_tests
-run_memory_tests () {
-  local action="$1"
-
-  "$action" t0401 run_memory_test t0401_HIMEM_LOW
-  "$action" t0402 run_memory_test t0402_HIMEM_HIGH
-  "$action" t0411 run_memory_test t0411_HIMEM_RAMDRIVE_LOW
-  "$action" t0412 run_memory_test t0412_HIMEM_RAMDRIVE_HIGH
-  "$action" t0421 run_memory_test t0421_HIMEM_EMM386_LOW
-  "$action" t0422 run_memory_test t0422_HIMEM_EMM386_HIGH
-  "$action" t0431 run_memory_test t0431_HIMEM_EMM386_RAMDRIVE_LOW
-  "$action" t0432 run_memory_test t0432_HIMEM_EMM386_RAMDRIVE_HIGH
 }
 
 # Function: run_setver_test
@@ -1029,8 +997,6 @@ run_setver_test () {
   copy_scenario_files "$scenario" "$volume" yes
 
   run_guest "$id" "$volume" "$scenario"
-  check_guest_pass "$volume" "$id"
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_windows_install
@@ -1053,7 +1019,6 @@ run_windows_install () {
   copy_scenario_files "$scenario" "$volume" yes
 
   run_guest "$id" "$volume" "$scenario"
-  check_guest_pass "$volume" "$id"
 
   # Require installed files, not merely a return from the Setup program.
   for file in WIN.COM WIN.INI SYSTEM.INI WINMATIC.SHH SYSTEM/KRNL386.EXE SYSTEM/USER.EXE SYSTEM/GDI.EXE; do
@@ -1061,8 +1026,6 @@ run_windows_install () {
       die "missing installed Windows file: $file"
     echo "Windows file verified: $file" | tee -a "$TEST_LOG"
   done
-
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_windows_start
@@ -1084,8 +1047,6 @@ run_windows_start () {
     die 'cannot copy RunExit'
 
   run_guest "$id" "$volume" "$scenario"
-  check_guest_pass "$volume" "$id"
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: run_windows_benchmark
@@ -1113,8 +1074,6 @@ run_windows_benchmark () {
     die 'cannot copy WinCmd payload'
 
   run_guest "$id" "$volume" "$scenario"
-  check_guest_pass "$volume" "$id"
-  echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
 # Function: finish_tests
@@ -1158,7 +1117,16 @@ run_tests () {
     t0301_HD_FORMAT32_TARGET.img
   "$action" t0332 run_hdd_boot t03xx_HDD_FAT32/t0332_BOOT \
     t0302_HD_FORMAT32_TARGET.img
-  run_memory_tests "$action"
+
+  "$action" t0401 run_memory_test t0401_HIMEM_LOW
+  "$action" t0402 run_memory_test t0402_HIMEM_HIGH
+  "$action" t0411 run_memory_test t0411_HIMEM_RAMDRIVE_LOW
+  "$action" t0412 run_memory_test t0412_HIMEM_RAMDRIVE_HIGH
+  "$action" t0421 run_memory_test t0421_HIMEM_EMM386_LOW
+  "$action" t0422 run_memory_test t0422_HIMEM_EMM386_HIGH
+  "$action" t0431 run_memory_test t0431_HIMEM_EMM386_RAMDRIVE_LOW
+  "$action" t0432 run_memory_test t0432_HIMEM_EMM386_RAMDRIVE_HIGH
+
   "$action" t0501 run_setver_test
   "$action" t1001 run_windows_install
   "$action" t1002 run_windows_start
