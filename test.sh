@@ -56,6 +56,8 @@ SELECTED_TESTS=""
 INTERACTIVE_TEST=""
 INSPECT_MODE=no
 MEMORY_HDD_PREPARED=no
+DOSBOX_PID=""
+TAIL_PID=""
 
 source "$PROJECT_DIR/lib/build/common.sh"
 
@@ -377,18 +379,18 @@ verify_hdd_image () {
 # Create disposable blank and formatted HDD images in one DOSBox-X session.
 prepare_hdd_images () {
   local log="$TEST_LOG"
-  local tail_pid rc=0
+  local rc=0
 
   echo "Dispatching HDD image creation to DOSBox-X ..."
   echo "HDD image creation log: $log"
 
   tail -f "$log" &
-  tail_pid=$!
+  TAIL_PID=$!
 
   run_dosbox "$HARNESS_DIR/test/autoexec-hdinit" || rc=$?
 
-  kill "$tail_pid" 2>/dev/null || true
-  wait "$tail_pid" 2>/dev/null || true
+  stop_process "$TAIL_PID"
+  TAIL_PID=""
 
   [ "$rc" -eq 0 ] || die "cannot create HDD images: $log"
   grep -Fq 'HDD image creation: run completed' "$log" ||
@@ -546,36 +548,57 @@ IMAGES
   copy_scenario_files "$HARNESS_DIR/DISTFILES/t00xx_BOOT/t0001_BOOT" "$IMAGE_DIR/t0001_BOOT.img"
 }
 
+# Function: stop_process
+# Give a child five seconds to exit before forcing termination.
+stop_process () {
+  local pid="$1" deadline=$((SECONDS + 5))
+  [ -n "$pid" ] || return 0
+
+  kill -TERM "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
+    sleep 1
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "Process $pid did not terminate, sending SIGKILL." >&2
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  wait "$pid" 2>/dev/null || true
+}
+
 # Function: run_dosbox
 # Return to the caller even on failure so the guest logs can be collected.
 run_dosbox () {
-  local conf="$1" pid started="$SECONDS"
+  local conf="$1" started="$SECONDS" rc=0
 
   if [ -n "$INTERACTIVE_TEST" ] && [ "$INTERACTIVE_TEST" = "${2:-}" ]; then
     echo "Use F5 or F8 during boot to bypass or step through the guest startup."
     (
-      cd "$IMAGE_DIR"
+      cd "$IMAGE_DIR" || exit 1
       exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" \
         -set "cpu turbo=false" -set "cpu turbo stop on key=false" -set "cycles=10000"
-    )
-    return $?
+    ) <&0 &
+    DOSBOX_PID=$!
+  else
+    (
+      cd "$IMAGE_DIR" || exit 1
+      exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" > /dev/null 2>&1
+    ) &
+    DOSBOX_PID=$!
+
+    while kill -0 "$DOSBOX_PID" 2>/dev/null; do
+      if [ "$((SECONDS - started))" -ge "$TEST_TIMEOUT" ]; then
+        echo "ERROR: DOSBox-X timeout: $conf"
+        stop_process "$DOSBOX_PID"
+        DOSBOX_PID=""
+        return 1
+      fi
+      sleep 1
+    done
   fi
 
-  (
-    cd "$IMAGE_DIR"
-    exec "$DOSBOX_BIN" -defaultdir "$IMAGE_DIR" -conf "$conf" > /dev/null 2>&1
-  ) &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$((SECONDS - started))" -ge "$TEST_TIMEOUT" ]; then
-      kill "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-      echo "ERROR: DOSBox-X timeout: $conf"
-      return 1
-    fi
-    sleep 1
-  done
-  wait "$pid"
+  wait "$DOSBOX_PID" || rc=$?
+  DOSBOX_PID=""
+  return "$rc"
 }
 
 # Function: collect_guest_logs
@@ -1077,10 +1100,16 @@ run_windows_benchmark () {
 }
 
 # Function: finish_tests
-# Generate the report while holding the lock, preserving the test exit code.
+# Stop child processes before reporting and releasing the shared lock.
 finish_tests () {
-  local rc="$1"
-  generate_junit_report "$TEST_LOG" "$TEST_MK" || true
+  local rc="$1" report="$2"
+  trap '' INT TERM HUP
+  stop_process "$DOSBOX_PID"
+  stop_process "$TAIL_PID"
+  trap 'release_lock; exit 130' INT TERM HUP
+  if [ "$report" = yes ]; then
+    generate_junit_report "$TEST_LOG" "$TEST_MK" || true
+  fi
   release_lock
   exit "$rc"
 }
@@ -1141,6 +1170,7 @@ parse_test_args "$@"
 if [ "$INSPECT_MODE" = yes ]; then
   check_tools mtype "$DOSBOX_BIN"
   acquire_lock
+  trap 'finish_tests "$?" no' EXIT
   inspect_last_test
   exit 0
 fi
@@ -1149,6 +1179,7 @@ load_tests
 select_tests
 check_tools od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
 acquire_lock
+trap 'finish_tests "$?" no' EXIT
 
 case "$TEST_TIMEOUT" in
   ''|*[!0-9]*|0*) die 'TEST_TIMEOUT must be a positive number of seconds' ;;
@@ -1175,7 +1206,7 @@ fetch_sources
 prepare_images
 
 echo "Test images: $IMAGE_DIR"
-trap 'finish_tests "$?"' EXIT
+trap 'finish_tests "$?" yes' EXIT
 run_tests
 
 if [ -n "$INTERACTIVE_TEST" ]; then
