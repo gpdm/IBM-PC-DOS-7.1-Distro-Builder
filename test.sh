@@ -615,9 +615,9 @@ collect_guest_logs () {
     echo "No guest test log available: ${img##*/}" | tee -a "$TEST_LOG"
   fi
 
-  if mdir -i "$img" "::/LOGS/TEST/ARTIFACT/$artifact" > /dev/null 2>&1; then
-    mtype -i "$img" "::/LOGS/TEST/ARTIFACT/$artifact" > "$ARTIFACT_DIR/$artifact" ||
-      die "cannot collect artifact: $artifact"
+  if mdir -i "$img" "::/LOGS/TEST/ARTIFACT/*" > /dev/null 2>&1; then
+    mcopy -n -i "$img" "::/LOGS/TEST/ARTIFACT/*" "$ARTIFACT_DIR/" ||
+      die "cannot collect test artifacts: $id"
   fi
 }
 
