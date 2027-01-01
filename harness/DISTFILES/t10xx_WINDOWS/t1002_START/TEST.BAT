@@ -1,0 +1,20 @@
+@ECHO OFF
+%BOOT_DRIVE%
+CD \
+
+WMAKE -f TEST.MK start
+IF ERRORLEVEL 1 GOTO END
+
+REM Start Windows without WMAKE or DOS/4GW resident.
+CD \WINDOWS
+WIN C:\HARNESS\RUNEXIT.EXE /delay=5 /log command /c exit
+IF ERRORLEVEL 1 GOTO FAIL
+
+%BOOT_DRIVE%
+CD \
+WMAKE -f TEST.MK test
+GOTO END
+
+:FAIL
+ECHO Windows startup returned an error. >> %BOOT_DRIVE%\LOGS\TEST\ARTIFACT\T1002.LOG
+:END

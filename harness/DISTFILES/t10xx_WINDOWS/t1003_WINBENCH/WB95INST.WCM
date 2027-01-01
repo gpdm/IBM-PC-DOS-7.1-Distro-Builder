@@ -1,0 +1,148 @@
+REM WinBench 95 1.0 unattended setup
+
+REM read INTERACTIVE_TEST var from DOS environment (if set)
+interactive = GetEnvVar("INTERACTIVE_TEST")
+
+hlog = FileOpen("C:\LOGS\TEST\ARTIFACT\WB95INST.LOG", FILE_CREATE)
+IF hlog = 0
+DO
+    REM interactive logging to WinCmd is only done in INTERACTIVE_TEST mode
+    IF LENGTH(interactive) > 0
+    DO
+        Say "Cannot create C:\LOGS\TEST\ARTIFACT\WB95INST.LOG"
+    END
+    EXIT
+END
+
+LogLine("Starting WinBench 95 Setup")
+"C:\WB95INST\SETUP.EXE"
+
+ok = WaitClick("WinBench 95 Version 1.0 Setup", "&Continue", 30000)
+IF ok
+DO
+    ok = WaitClick("WinBench 95 Version 1.0 Directory", "&Continue", 30000)
+END
+IF ok
+    ok = WaitClick("WinBench 95 Version 1.0 Installed", "O&K", 120000)
+IF NOT ok
+DO
+    LogLine("FAILED or manual intervention required")
+    FileClose(hlog)
+    EXIT
+END
+
+REM Do not treat the success dialog alone as successful installation.
+started = Ticks()
+WHILE IsRunning("_MSTEST.EXE") AND Ticks() - started < 30000
+    Delay(200)
+IF IsRunning("_MSTEST.EXE")
+    LogLine("FAILED: Setup did not terminate")
+ELSE
+DO
+    IF FileExist("C:\ZDBENCH\WB95\WB95.EXE")
+    DO
+        LogLine("PASSED: WinBench 95 installation complete")
+        IF LENGTH(interactive) > 0
+        DO
+            MsgBox("WinBench 95 has been successfully installed. Please exit Windows manually to proceed to the next test step.", "Interactive Mode", 64)
+        END
+    END
+    ELSE
+    DO
+        LogLine("FAILED: Installed files missing")
+    END
+END
+FileClose(hlog)
+EXIT
+
+REM Wait for the actual dialog and button, then send WM_COMMAND.
+REM ID 403 is the Continue/OK control in the original WinBench resources.
+WaitClick:
+    deadline = Ticks() + Arg(3)
+    LogLine("Waiting for: " + Arg(1))
+    WHILE Ticks() < deadline
+    DO
+        IF FindDialog(Arg(1), Arg(2))
+        DO
+            IF PostMessage(dialog, 0x0111, 403, button)
+            DO
+                LogLine("Clicked: " + Arg(1))
+                RETURN 1
+            END
+            LogLine("FAILED: PostMessage")
+            RETURN 0
+        END
+        IF FindDialog("WinBench 95 Version 1.0 Setup Failed", "O&K")
+        DO
+            LogLine("FAILED: Setup failure dialog")
+            RETURN 0
+        END
+        IF FindDialog("WinBench 95 Version 1.0 Windows Restart", "O&K")
+        DO
+            LogLine("MANUAL: Windows restart requested")
+            RETURN 0
+        END
+        Delay(200)
+    END
+    LogLine("TIMEOUT: " + Arg(1))
+    RETURN 0
+
+REM The Microsoft Setup frame and the welcome dialog share a title.
+REM Find a matching dialog with the expected direct child button, not
+REM merely a matching title. Search both top-level and child dialogs.
+FindDialog:
+    frame = GetWindowHandle(Arg(1))
+    IF frame <> 0
+        IF ScanTree(frame, Arg(1), Arg(2))
+            RETURN 1
+    frame = GetWindowHandle("WinBench 95 Version 1.0 Setup")
+    IF frame <> 0
+    DO
+        found = ScanTree(frame, Arg(1), Arg(2))
+        RETURN found
+    END
+    RETURN 0
+
+REM Walk the window tree below the supplied root without recursion.
+REM GetWindow relations: 2 = next sibling, 5 = first child, 6 = parent.
+ScanTree:
+    root = Arg(1)
+    node = root
+    WHILE node <> 0
+    DO
+        IF GetWindowText(node) = Arg(2)
+        DO
+            button = GetWindow(node, 5)
+            WHILE button <> 0
+            DO
+                IF GetWindowText(button) = Arg(3)
+                DO
+                    dialog = node
+                    RETURN 1
+                END
+                button = GetWindow(button, 2)
+            END
+        END
+        child = GetWindow(node, 5)
+        IF child <> 0
+            node = child
+        ELSE
+        DO
+            WHILE node <> 0 AND node <> root AND GetWindow(node, 2) = 0
+                node = GetWindow(node, 6)
+            IF node = 0 OR node = root
+                RETURN 0
+            node = GetWindow(node, 2)
+        END
+    END
+    RETURN 0
+
+LogLine:
+    REM interactive logging to WinCmd is only done in INTERACTIVE_TEST mode
+    IF LENGTH(interactive) > 0
+    DO
+        SAY Arg(1)
+    END
+
+    FileWriteLine(hlog, Arg(1))
+    RETURN

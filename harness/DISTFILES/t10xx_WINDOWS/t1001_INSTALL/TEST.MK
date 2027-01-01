@@ -17,8 +17,6 @@ t10xx: .SYMBOLIC
 
 t1001: .SYMBOLIC
     @echo [t1001] Unattended Windows 3.11 installation >> $(TESTLOG)
-    VER > $(ARTIFACTS)\T1001.LOG
-    MEM /C >> $(ARTIFACTS)\T1001.LOG
 
 test: .SYMBOLIC
     @echo Windows Setup returned to DOS >> $(ARTIFACTS)\T1001.LOG

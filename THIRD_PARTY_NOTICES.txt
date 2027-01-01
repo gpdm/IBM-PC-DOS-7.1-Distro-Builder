@@ -76,6 +76,27 @@ FDAPM
            table; refer to the upstream package for the precise terms.
   Use: Reboot and shut down the DOS test environment.
 
+RunExit
+  Source ID: runexit
+  Version: 2.0
+  Tool: RUNEXIT.EXE
+  License: MIT for changes in the andshrew fork; original code is included
+           with the permission of the original author.
+  Use: Launch a Win16 application and exit Windows after it terminates.
+
+WinBench 95
+  Source ID: winbench95
+  Version: 1.0 (Win16)
+  License: Proprietary Ziff-Davis software; see the original README.WRI.
+  Use: Windows benchmark; setup staged for manual use.
+
+WinCmd
+  Source ID: wincmd
+  Version: 1.4 (Win16), WCLIB 1.1 and WCL2 1.0
+  License: Proprietary PC Magazine utility by Douglas Boling; refer to the
+           original documentation and source package for applicable terms.
+  Use: Windows setup automation; prototype staged for manual use.
+
 TRADEMARKS
 
 IBM, PC DOS and ServerGuide are names belonging to their respective owners.

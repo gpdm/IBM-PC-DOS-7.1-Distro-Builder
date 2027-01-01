@@ -461,6 +461,7 @@ copy_scenario_files () {
     [ -f "$dir/$file" ] || die "missing scenario file: $file (${scenario##*/})"
     if [ "$file" = AUTOEXEC.BAT ] && [ "$INTERACTIVE_TEST" = "$id" ]; then
       {
+        printf '%s\r\n' "@SET INTERACTIVE_TEST=$id"
         sed '/^:REBOOT[[:space:]]*$/,$d' "$dir/$file" &&
           printf '%s\r\n' ':REBOOT' \
             "ECHO Test $id is running in interactive mode, automatic shutdown is disabled." \
@@ -812,7 +813,9 @@ run_hdd_boot () {
   mmd -i "$volume" ::DOS || die "cannot create DOS directory: ${disk##*/}"
   mcopy -s -i "$volume" "$DOS_PAYLOAD_DIR"/* ::DOS/ ||
     die "cannot copy DOS payload: ${disk##*/}"
-
+  mcopy -i "$volume" "$DOS_PAYLOAD_DIR/WINA20.386" ::WINA20.386 ||
+    die "cannot copy WINA20.386: ${disk##*/}"
+    
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
@@ -997,6 +1000,68 @@ run_windows_install () {
   echo "[$id] PASSED" | tee -a "$TEST_LOG"
 }
 
+# Function: run_windows_start
+# Boot the installed Windows system, then return to DOS.
+run_windows_start () {
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t10xx_WINDOWS/t1002_START"
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
+  local runexit
+
+  volume="$(partition_volume "$disk")"
+  mdir -i "$volume" ::WINDOWS/WIN.COM > /dev/null ||
+    die 'missing Windows startup test file: WIN.COM'
+  reset_guest_logs "$volume"
+  copy_scenario_files "$scenario" "$volume" yes
+  mcopy -o -i "$volume" "$scenario/LOCALEXC.BAT" ::LOCALEXC.BAT ||
+    die 'cannot copy Windows local startup overrides'
+
+  # RunExit ships as a standalone EXE rather than an archive.
+  runexit="$(archive_name runexit)" || die 'missing RunExit source'
+  mcopy -o -i "$volume" "$CACHE_DIR/$runexit" ::HARNESS/RUNEXIT.EXE ||
+    die 'cannot copy RunExit'
+
+  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$volume" "$id"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
+}
+
+# Function: run_windows_benchmark
+# Reuse the Windows HDD prepared by t1001 and boot-tested by t1002.
+run_windows_benchmark () {
+  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t10xx_WINDOWS/t1003_WINBENCH"
+  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
+  local winbench95="$TEST_DIR/winbench95" wincmd="$TEST_DIR/wincmd"
+
+  volume="$(partition_volume "$disk")"
+  reset_guest_logs "$volume"
+  copy_scenario_files "$scenario" "$volume" yes
+
+  extract_archive winbench95 "$winbench95"
+  [ -s "$winbench95/SETUP.EXE" ] || die 'missing WinBench 95 SETUP.EXE'
+  [ -s "$winbench95/WB95.EX_" ] || die 'missing WinBench 95 program file'
+  mmd -i "$volume" ::WB95INST || die 'cannot create WinBench 95 setup directory'
+  mcopy -s -i "$volume" "$winbench95"/* ::WB95INST/ ||
+    die 'cannot copy WinBench 95 setup payload'
+
+  extract_archive wincmd "$wincmd"
+  [ -s "$wincmd/WINCMD.EXE" ] || die 'missing WinCmd executable'
+  mmd -i "$volume" ::WINCMD || die 'cannot create WinCmd directory'
+  mcopy -s -i "$volume" "$wincmd"/* ::WINCMD/ ||
+    die 'cannot copy WinCmd payload'
+  mcopy -o -i "$volume" "$scenario/WB95INST.WCM" ::HARNESS/WB95INST.WCM ||
+    die 'cannot copy WinBench 95 installation macro'
+  mcopy -o -i "$volume" "$scenario/WB95.INI" ::HARNESS/WB95.INI ||
+    die 'cannot copy WinBench 95 program configuration'
+  mcopy -o -i "$volume" "$scenario/RUNSTAB.INI" ::HARNESS/RUNSTAB.INI ||
+    die 'cannot copy WinBench 95 benchmark configuration'
+  mcopy -o -i "$volume" "$scenario/STABLE.WBS" ::HARNESS/STABLE.WBS ||
+    die 'cannot copy WinBench 95 benchmark configuration'
+
+  run_guest "$id" "$volume" "$scenario/${id}_dosbox.conf"
+  check_guest_pass "$volume" "$id"
+  echo "[$id] PASSED" | tee -a "$TEST_LOG"
+}
+
 # Function: finish_tests
 # Generate the report while holding the lock, preserving the test exit code.
 finish_tests () {
@@ -1041,6 +1106,8 @@ run_tests () {
   run_memory_tests "$action"
   "$action" t0501 run_setver_test
   "$action" t1001 run_windows_install
+  "$action" t1002 run_windows_start
+  "$action" t1003 run_windows_benchmark
 }
 
 # -----------------------
