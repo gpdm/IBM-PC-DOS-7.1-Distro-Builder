@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 run_ansi_test () {
-  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t05xx_DRIVERS/t0502_ANSI"
+  local id="$1" scenario="$(dirname "${BASH_SOURCE[0]}")"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
   volume="$(partition_volume "$disk")"

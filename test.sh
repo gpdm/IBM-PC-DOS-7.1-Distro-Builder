@@ -166,7 +166,7 @@ register_case () {
 # Merge static and generated prerequisites in registered numerical order.
 # Dependencies must refer to earlier entries, so cycles are not possible.
 load_tests () {
-  local line id precursors dep known=""
+  local line id precursors mode dep known=""
   local deps=()
 
   [ -f "$TESTS_FILE" ] || die "missing test table: $TESTS_FILE"
@@ -178,9 +178,13 @@ load_tests () {
       ''|\#*) continue ;;
     esac
 
-    [[ "$line" == *"|"* && "${line#*|}" != *"|"* ]] || die "invalid test row: $line"
-    IFS='|' read -r id precursors <<< "$line"
+    [[ "$line" == *"|"* && "$line" != *"|"*"|"*"|"* ]] || die "invalid test row: $line"
+    IFS='|' read -r id precursors mode <<< "$line"
     [[ "$id" =~ ^t[0-9]{4}$ ]] || die "invalid test ID: $id"
+    case "$mode" in
+      ''|DISABLED) ;;
+      *) die "invalid test mode: $mode ($id)" ;;
+    esac
     case "$known " in
       *" $id "*) die "duplicate test ID: $id" ;;
     esac
@@ -220,17 +224,27 @@ test_selected () {
 }
 
 # Function: select_tests
-# Resolve transitive precursors in reverse order; execute in normal order.
+# Resolve transitive precursors for interactive tests in reverse order.
 select_tests () {
-  local i row id precursors dep
+  local i row id precursors mode dep
   local deps=()
 
+  SELECTED_TESTS=""
   if [ -z "$INTERACTIVE_TEST" ]; then
-    SELECTED_TESTS="$TEST_ORDER"
+    for row in "${TEST_ROWS[@]}"; do
+      IFS='|' read -r id precursors mode <<< "$row"
+      [ "$mode" != DISABLED ] || continue
+      if [ -n "$precursors" ]; then
+        IFS=, read -r -a deps <<< "$precursors"
+        for dep in "${deps[@]}"; do
+          test_selected "$dep" || continue 2
+        done
+      fi
+      SELECTED_TESTS="$SELECTED_TESTS $id"
+    done
     return
   fi
 
-  SELECTED_TESTS=""
   case "$TEST_ORDER " in
     *" $INTERACTIVE_TEST "*) SELECTED_TESTS=" $INTERACTIVE_TEST" ;;
     *) run_plugins select "$INTERACTIVE_TEST" ;;
@@ -238,7 +252,7 @@ select_tests () {
   [ -n "$SELECTED_TESTS" ] || die "unknown test case: $INTERACTIVE_TEST"
 
   for ((i=${#TEST_ROWS[@]}-1; i>=0; i--)); do
-    IFS='|' read -r id precursors <<< "${TEST_ROWS[i]}"
+    IFS='|' read -r id precursors _ <<< "${TEST_ROWS[i]}"
     if test_selected "$id" && [ -n "$precursors" ]; then
       IFS=, read -r -a deps <<< "$precursors"
       for dep in "${deps[@]}"; do
