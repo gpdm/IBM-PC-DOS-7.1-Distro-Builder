@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-runner_t0201 () {
+t0201_runner () {
   case "$1" in
     register_case|run_case)
       "$1" t0201 run_fat16_format t02xx_HDD_FAT16/t0201_FORMAT \

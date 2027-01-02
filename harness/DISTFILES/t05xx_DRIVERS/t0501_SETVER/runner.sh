@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-run_setver_test () {
+t0501_run_test () {
   local id="$1" scenario="$(dirname "${BASH_SOURCE[0]}")"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
@@ -12,10 +12,10 @@ run_setver_test () {
   run_guest "$id" "$volume" "$scenario"
 }
 
-runner_t0501 () {
+t0501_runner () {
   case "$1" in
     register_case|run_case)
-      "$1" t0501 run_setver_test
+      "$1" t0501 t0501_run_test
       ;;
   esac
 }

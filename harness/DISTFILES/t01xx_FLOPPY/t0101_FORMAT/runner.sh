@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-runner_t0101 () {
+t0101_runner () {
   case "$1" in
     register_case|run_case)
       "$1" t0101 run_floppy_test t0101_FLOPPY_FORMAT_BOOT.img \

@@ -3,10 +3,9 @@
 # Copyright (C) 2026 Gianpaolo Del Matto (The Phintage Collector)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-VERSION_SCENARIO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION_CASES=()
 
-load_version_cases () {
+t2000_load_version_cases () {
   local files file number=2001 line mode keys extra override
   local -a overrides=()
   VERSION_CASES=()
@@ -35,7 +34,7 @@ load_version_cases () {
       [ "${override%%|*}" != "$file" ] || die "duplicate override: $file"
     done
     overrides+=("$file|$mode|$keys")
-  done < "$VERSION_SCENARIO/overrides.conf"
+  done < "$SCENARIO/overrides.conf"
 
   files="$(cd "$DOS_PAYLOAD_DIR" && find . -type f \
     ! -name '._*' \( -iname '*.exe' -o -iname '*.com' \) | sort)" ||
@@ -62,12 +61,12 @@ load_version_cases () {
 }
 
 # Use the same test definitions for the guest and the reporter.
-prepare_version_report_plan () {
+t2000_prepare_version_report_plan () {
   local row
   local plan="$TEST_DIR/TEST_t2000.MK"
   [ -n "${VERSION_CASES[0]:-}" ] || return 0
   mkdir -p "$TEST_DIR/t2000"
-  write_version_makefile > "$TEST_DIR/t2000/TEST.MK"
+  t2000_write_version_makefile > "$TEST_DIR/t2000/TEST.MK"
   {
     printf '!include "%s"\n' "$TEST_MK"
     printf 'DOS_VERSION: t20xx'
@@ -79,7 +78,7 @@ prepare_version_report_plan () {
   TEST_MK="$plan"
 }
 
-write_version_makefile () {
+t2000_write_version_makefile () {
   local row id file keys dospath artifact
   printf '%s\r\n' '# Case: t2000 Executable version checks' \
     'LOG_ROOT_DIR = $(BOOT_DRIVE)\LOGS' \
@@ -117,7 +116,7 @@ write_version_makefile () {
   done
 }
 
-collect_version_results () {
+t2000_collect_version_results () {
   local guest_log line tag status id artifact row completed= rc=0
   local pattern='(incorrect|wrong|invalid|unsupported)[[:space:]]+DOS[[:space:]]+version|DOS[[:space:]]+version[[:space:]]+(error|mismatch|not supported)'
 
@@ -161,7 +160,7 @@ collect_version_results () {
   return "$rc"
 }
 
-run_version_tests () {
+t2000_run_test () {
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume row id first= guest_id=t2000
   [ -n "${VERSION_CASES[0]:-}" ] || return 0
 
@@ -182,7 +181,7 @@ run_version_tests () {
 
   volume="$(partition_volume "$disk")"
   reset_guest_logs "$volume"
-  copy_scenario_files "$VERSION_SCENARIO" "$volume" yes
+  copy_scenario_files "$SCENARIO" "$volume" yes
   mcopy -o -i "$volume" "$BOOT_PAYLOAD/HARNESS/ROUTPUT.COM" ::/HARNESS/ROUTPUT.COM ||
     die 'cannot copy ROUTPUT.COM for DOS version tests'
   mcopy -o -i "$volume" "$TEST_DIR/t2000/TEST.MK" ::TEST.MK ||
@@ -193,15 +192,16 @@ run_version_tests () {
     interactive_autoexec "$first" INTERACTIVE < "$HARNESS_DIR/DISTFILES/AUTOEXEC.BAT" |
       mcopy -o -i "$volume" - ::AUTOEXEC.BAT || die 'cannot copy interactive AUTOEXEC.BAT'
   fi
-  run_guest "$guest_id" "$volume" "$VERSION_SCENARIO" no collect_version_results
+  run_guest "$guest_id" "$volume" "$SCENARIO" no t2000_collect_version_results
 }
 
-runner_t2000 () {
+t2000_runner () {
+  local SCENARIO="$(dirname "${BASH_SOURCE[0]}")"
   local action="$1" row
   shift
   case "$action" in
     register_case)
-      load_version_cases
+      t2000_load_version_cases
       for row in ${VERSION_CASES[@]+"${VERSION_CASES[@]}"}; do
         register_case "${row%%|*}"
         DYNAMIC_TEST_ROWS+=("${row%%|*}|t0222")
@@ -216,10 +216,10 @@ runner_t2000 () {
       fi
       ;;
     prepare)
-      prepare_version_report_plan
+      t2000_prepare_version_report_plan
       ;;
     run_case)
-      run_version_tests
+      t2000_run_test
       ;;
   esac
 }

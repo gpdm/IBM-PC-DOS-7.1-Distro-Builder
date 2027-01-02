@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-run_driver_test () {
+t0504_run_test () {
   local id="$1" scenario="$(dirname "${BASH_SOURCE[0]}")"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
@@ -12,10 +12,10 @@ run_driver_test () {
   run_guest "$id" "$volume" "$scenario"
 }
 
-runner_t0504 () {
+t0504_runner () {
   case "$1" in
     register_case|run_case)
-      "$1" t0504 run_driver_test
+      "$1" t0504 t0504_run_test
       ;;
   esac
 }

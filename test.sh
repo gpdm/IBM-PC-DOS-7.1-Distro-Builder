@@ -131,7 +131,7 @@ load_plugins () {
     id="${id%%_*}"
     [[ "$id" =~ ^t[0-9]{2}xx$ || "$id" =~ ^t[0-9]{4}$ ]] ||
       die "invalid runner directory: $file"
-    entry="runner_$id"
+    entry="${id}_runner"
     if declare -F "$entry" > /dev/null; then
       die "duplicate runner entry point: $entry"
     fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-runner_t0332 () {
+t0332_runner () {
   case "$1" in
     register_case|run_case)
       "$1" t0332 run_hdd_boot t03xx_HDD_FAT32/t0332_BOOT \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-run_ansi_test () {
+t0502_run_test () {
   local id="$1" scenario="$(dirname "${BASH_SOURCE[0]}")"
   local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
 
@@ -12,10 +12,10 @@ run_ansi_test () {
   run_guest "$id" "$volume" "$scenario"
 }
 
-runner_t0502 () {
+t0502_runner () {
   case "$1" in
     register_case|run_case)
-      "$1" t0502 run_ansi_test
+      "$1" t0502 t0502_run_test
       ;;
   esac
 }
