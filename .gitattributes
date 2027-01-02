@@ -1,0 +1,10 @@
+# DOS and Windows files
+*.BAT       text eol=crlf
+*.DBG       text eol=crlf
+CONFIG*.SYS text eol=crlf
+*.MK        text eol=crlf
+*.SCR       text eol=crlf
+*.INI       text eol=crlf
+*.SHH       text eol=crlf
+*.WCM       text eol=crlf
+*.WBS       text eol=crlf
