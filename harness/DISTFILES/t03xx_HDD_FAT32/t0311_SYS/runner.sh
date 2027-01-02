@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+
+runner_t0311 () {
+  case "$1" in
+    register_case|run_case)
+      "$1" t0311 run_fat32_sys
+      ;;
+  esac
+}

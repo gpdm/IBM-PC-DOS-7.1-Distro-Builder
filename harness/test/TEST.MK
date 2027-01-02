@@ -42,3 +42,10 @@ WINDOWS: t10xx t1001 t1002 t1003
 !include ../DISTFILES/t10xx_WINDOWS/t1001_INSTALL/TEST.MK
 !include ../DISTFILES/t10xx_WINDOWS/t1002_START/TEST.MK
 !include ../DISTFILES/t10xx_WINDOWS/t1003_WINBENCH/TEST.MK
+
+# Version checks (t20xx):
+# The executable test cases are currently generated dynamically by the t2000 runner.
+# Their Makefile definitions are generated at runtime and include this file.
+# No static definitions or includes are required here for now (but later they will).
+# intentionally disabled for now.
+#!include ../DISTFILES/t20xx_VERSION_CHECKS/t2000_EXECUTABLE_VERSION_CHECKS/TEST.MK

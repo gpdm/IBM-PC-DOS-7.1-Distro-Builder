@@ -323,7 +323,7 @@ load_sources () {
     if [ "$url" = local ]; then
       [ -z "$digest" ] || die "checksum must be empty for local source: $id"
     else
-      [[ "$url" == https://* ]] || die "HTTPS URL required for $id"
+      [[ "$url" == https://* || "$url" == http://* ]] || die "HTTP or HTTPS URL required for $id"
       [[ "$digest" =~ ^[0-9a-f]{64}$ || "$digest" =~ ^sha1:[0-9a-f]{40}$ ]] || die "invalid checksum for $id"
     fi
     [[ -n "$ver" && -n "$lic" && -z "$extra" ]] || die "invalid source row: $id"

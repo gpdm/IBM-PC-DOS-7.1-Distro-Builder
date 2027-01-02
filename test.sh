@@ -51,6 +51,8 @@ UPX_MODE=NO
 PINS=()
 FILE_ROWS=()
 TEST_ROWS=()
+RUNNER_PLUGINS=()
+DYNAMIC_TEST_ROWS=()
 TEST_ORDER=""
 SELECTED_TESTS=""
 INTERACTIVE_TEST=""
@@ -115,14 +117,53 @@ parse_test_args () {
   parse_args ${common_args[@]+"${common_args[@]}"}
 }
 
+# Function: load_plugins
+# Discover runner files in lexical order, excluding guest payload directories.
+load_plugins () {
+  local files file id entry
+  files="$(find "$HARNESS_DIR/DISTFILES" -type d -name PAYLOAD -prune -o \
+    -type f -name runner.sh -print | sort)" || die 'cannot discover test runners'
+
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    id="${file%/*}"
+    id="${id##*/}"
+    id="${id%%_*}"
+    [[ "$id" =~ ^t[0-9]{2}xx$ || "$id" =~ ^t[0-9]{4}$ ]] ||
+      die "invalid runner directory: $file"
+    entry="runner_$id"
+    if declare -F "$entry" > /dev/null; then
+      die "duplicate runner entry point: $entry"
+    fi
+    source "$file"
+    declare -F "$entry" > /dev/null || die "missing runner entry point: $entry"
+    RUNNER_PLUGINS+=("$entry")
+  done <<< "$files"
+}
+
+# Function: run_plugins
+run_plugins () {
+  local entry
+  for entry in ${RUNNER_PLUGINS[@]+"${RUNNER_PLUGINS[@]}"}; do
+    "$entry" "$@"
+  done
+}
+
 # Function: register_case
-# Collect the existing runner order without executing the tests.
+# Both ordinary and batched runners register through the same function.
+# Fixed-width IDs must increase strictly in actual execution order.
 register_case () {
-  TEST_ORDER="$TEST_ORDER $1"
+  local id="$1" previous="${TEST_ORDER##* }"
+  [[ "$id" =~ ^t[0-9]{4}$ ]] || die "invalid registered test ID: $id"
+  if [ -n "$previous" ]; then
+    [[ "$id" > "$previous" ]] ||
+      die "duplicate or out-of-order test ID: $id after $previous"
+  fi
+  TEST_ORDER="$TEST_ORDER $id"
 }
 
 # Function: load_tests
-# Load the precursor table and require its order to match the test runners.
+# Merge static and generated prerequisites in registered numerical order.
 # Dependencies must refer to earlier entries, so cycles are not possible.
 load_tests () {
   local line id precursors dep known=""
@@ -157,7 +198,15 @@ load_tests () {
 
     TEST_ROWS+=("$line")
     known="$known $id"
-  done < "$TESTS_FILE"
+  done < <(
+    {
+      cat "$TESTS_FILE"
+      printf '\n'
+      for line in ${DYNAMIC_TEST_ROWS[@]+"${DYNAMIC_TEST_ROWS[@]}"}; do
+        printf '%s\n' "$line"
+      done
+    } | sort
+  )
 
   [ "$known" = "$TEST_ORDER" ] || die 'test table does not match the registered test order'
 }
@@ -181,11 +230,12 @@ select_tests () {
     return
   fi
 
+  SELECTED_TESTS=""
   case "$TEST_ORDER " in
-    *" $INTERACTIVE_TEST "*) ;;
-    *) die "unknown test case: $INTERACTIVE_TEST" ;;
+    *" $INTERACTIVE_TEST "*) SELECTED_TESTS=" $INTERACTIVE_TEST" ;;
+    *) run_plugins select "$INTERACTIVE_TEST" ;;
   esac
-  SELECTED_TESTS=" $INTERACTIVE_TEST"
+  [ -n "$SELECTED_TESTS" ] || die "unknown test case: $INTERACTIVE_TEST"
 
   for ((i=${#TEST_ROWS[@]}-1; i>=0; i--)); do
     IFS='|' read -r id precursors <<< "${TEST_ROWS[i]}"
@@ -217,6 +267,7 @@ run_case () {
 
   if test_selected "$id"; then
     "$runner" "$id" "$@"
+    run_plugins after_case "$id"
     echo "[$id] PASSED" | tee -a "$TEST_LOG"
   else
     echo "[$id] DISABLED" | tee -a "$TEST_LOG"
@@ -624,8 +675,10 @@ collect_guest_logs () {
 # Function: run_guest
 # Use the scenario-specific DOSBox configuration when present, otherwise the common file.
 # Collect DOS logs and require guest success by default; inspection leaves host results unchanged.
+# An optional collector receives the volume and test ID after the guest exits.
 run_guest () {
   local id="$1" img="$2" scenario="$3" require_pass="${4:-yes}" rc=0
+  local collector="${5:-collect_guest_logs}" log_rc=0
   local conf="$scenario/dosbox.conf" autoexec
 
   [ -d "$scenario" ] || die "missing scenario: $scenario"
@@ -648,8 +701,15 @@ run_guest () {
   fi
 
   run_dosbox "$conf" "$id" || rc=$?
-  [ "$INSPECT_MODE" = yes ] || collect_guest_logs "$img" "$id"
+  if [ "$INSPECT_MODE" = no ]; then
+    if [ "$collector" = collect_guest_logs ]; then
+      collect_guest_logs "$img" "$id"
+    else
+      "$collector" "$img" "$id" || log_rc=$?
+    fi
+  fi
   [ "$rc" -eq 0 ] || die "DOSBox-X failed: $id"
+  [ "$log_rc" -eq 0 ] || die "guest log evaluation failed: $id"
   if [ "$INSPECT_MODE" = no ] && [ "$require_pass" = yes ]; then
     check_guest_pass "$img" "$id"
   fi
@@ -1115,51 +1175,9 @@ finish_tests () {
 }
 
 # Function: run_tests
-# Use the same ordered runner list to register cases and to execute them.
+# Use the same lexically discovered runner list for registration and execution.
 run_tests () {
-  local action="${1:-run_case}"
-
-  "$action" t0001 run_floppy_test t0001_BOOT.img t00xx_BOOT/t0001_BOOT
-  "$action" t0101 run_floppy_test t0101_FLOPPY_FORMAT_BOOT.img \
-    t01xx_FLOPPY/t0101_FORMAT t0101_FLOPPY_FORMAT_TARGET.img
-  "$action" t0111 run_floppy_test t0111_FLOPPY_SYS_BOOT.img \
-    t01xx_FLOPPY/t0111_SYS t0111_FLOPPY_SYS_TARGET.img
-
-  "$action" t0121 run_floppy_boot t01xx_FLOPPY/t0121_BOOT_FORMAT \
-    t0101_FLOPPY_FORMAT_TARGET.img
-  "$action" t0122 run_floppy_boot t01xx_FLOPPY/t0122_BOOT_SYS \
-    t0111_FLOPPY_SYS_TARGET.img
-
-  "$action" t0201 run_fat16_format t02xx_HDD_FAT16/t0201_FORMAT \
-    t0201_HD_FORMAT_BOOT.img t0201_HD_FORMAT_TARGET.img
-  "$action" t0211 run_fat16_format t02xx_HDD_FAT16/t0211_SYS \
-    t0211_HD_SYS_BOOT.img t0211_HD_SYS_TARGET.img
-  "$action" t0221 run_hdd_boot t02xx_HDD_FAT16/t0221_BOOT_FORMAT \
-    t0201_HD_FORMAT_TARGET.img
-  "$action" t0222 run_hdd_boot t02xx_HDD_FAT16/t0222_BOOT_SYS \
-    t0211_HD_SYS_TARGET.img
-  "$action" t0301 run_fat32_format t0301_FORMAT32
-  "$action" t0302 run_fat32_format t0302_FORMAT32_SYS
-  "$action" t0311 run_fat32_sys
-  "$action" t0321 run_fat32_format_sys
-  "$action" t0331 run_hdd_boot t03xx_HDD_FAT32/t0331_BOOT \
-    t0301_HD_FORMAT32_TARGET.img
-  "$action" t0332 run_hdd_boot t03xx_HDD_FAT32/t0332_BOOT \
-    t0302_HD_FORMAT32_TARGET.img
-
-  "$action" t0401 run_memory_test t0401_HIMEM_LOW
-  "$action" t0402 run_memory_test t0402_HIMEM_HIGH
-  "$action" t0411 run_memory_test t0411_HIMEM_RAMDRIVE_LOW
-  "$action" t0412 run_memory_test t0412_HIMEM_RAMDRIVE_HIGH
-  "$action" t0421 run_memory_test t0421_HIMEM_EMM386_LOW
-  "$action" t0422 run_memory_test t0422_HIMEM_EMM386_HIGH
-  "$action" t0431 run_memory_test t0431_HIMEM_EMM386_RAMDRIVE_LOW
-  "$action" t0432 run_memory_test t0432_HIMEM_EMM386_RAMDRIVE_HIGH
-
-  "$action" t0501 run_setver_test
-  "$action" t1001 run_windows_install
-  "$action" t1002 run_windows_start
-  "$action" t1003 run_windows_benchmark
+  run_plugins "${1:-run_case}"
 }
 
 # -----------------------
@@ -1175,6 +1193,7 @@ if [ "$INSPECT_MODE" = yes ]; then
   exit 0
 fi
 
+load_plugins
 load_tests
 select_tests
 check_tools od mattrib mtype mlabel mdel mdeltree cmp diff sed grep tail "$DOSBOX_BIN"
@@ -1195,6 +1214,7 @@ find "$TEST_DIR" -type f ! -name '.gitignore' -delete
 find "$ARTIFACT_DIR" -maxdepth 1 -type f -name '*.LOG' -exec rm -f {} +
 : > "$TEST_LOG"
 rm -f "$LOG_DIR/TEST.JUNIT.XML"
+run_plugins prepare
 
 # -----------------------
 # Main

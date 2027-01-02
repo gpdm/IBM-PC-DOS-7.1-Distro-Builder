@@ -107,6 +107,11 @@ LOG_PASS_RE = re.compile(
     re.IGNORECASE,
 )
 
+LOG_FAIL_RE = re.compile(
+    r"^\[([A-Za-z]{1,5}[0-9]{2,4})\]\s+FAILED(?:\s*:\s*(.*))?\s*$",
+    re.IGNORECASE,
+)
+
 NONFAIL_STATUSES = {
     "DISABLED",
     "NOT IMPLEMENTED",
@@ -400,6 +405,7 @@ def build_test_groups(targets):
 def parse_logfile(logfile):
     started = {}
     passed = set()
+    failed = {}
     nonfails = {}
     headers = {}
 
@@ -424,6 +430,14 @@ def parse_logfile(logfile):
                 passed.add(pass_match.group(1).lower())
                 continue
 
+            fail_match = LOG_FAIL_RE.match(line)
+
+            if fail_match:
+                failed[fail_match.group(1).lower()] = (
+                    fail_match.group(2) or "Explicit FAILED marker"
+                ).strip()
+                continue
+
             nonfail_match = LOG_NONFAIL_RE.match(line)
 
             if nonfail_match:
@@ -446,7 +460,7 @@ def parse_logfile(logfile):
                         },
                     )
 
-    return started, passed, nonfails, headers
+    return started, passed, failed, nonfails, headers
 
 
 def split_target_id(value):
@@ -569,8 +583,8 @@ def select_active_groups(groups, headers):
 
 # classiy the results retrieved from the log
 #
-# Mind fail-fast behavior when interpreting the log, error during a testcase
-# won't yield a FAILED marker, but just abort the entire MAKE run.
+# Explicit FAILED markers record completed failures without aborting the run.
+# Without a result marker, preserve the existing fail-fast behavior.
 #
 # Example:
 #
@@ -586,7 +600,8 @@ def select_active_groups(groups, headers):
 #   t0202 = FAIL
 #   everything that follows = SKIPPED
 #
-def classify_results(groups, started, passed, nonfails):
+def classify_results(groups, started, passed, nonfails, failed=None):
+    failed = failed or {}
     planned = [
         test_id.lower()
         for group in groups
@@ -596,6 +611,7 @@ def classify_results(groups, started, passed, nonfails):
     planned_set = set(planned)
     unknown_passed = sorted(passed - planned_set)
     unknown_nonfails = sorted(set(nonfails) - planned_set)
+    unknown_failed = sorted(set(failed) - planned_set)
 
     if unknown_passed:
         raise ReportError(
@@ -611,15 +627,24 @@ def classify_results(groups, started, passed, nonfails):
             + ", ".join(unknown_nonfails)
         )
 
-    conflicting = sorted(passed & set(nonfails))
+    if unknown_failed:
+        raise ReportError(
+            "Log contains explicit FAIL results for tests not present in the "
+            "active Makefile test groups: " + ", ".join(unknown_failed)
+        )
+
+    conflicting = sorted(
+        (passed & set(nonfails)) | (passed & set(failed)) |
+        (set(nonfails) & set(failed))
+    )
 
     if conflicting:
         raise ReportError(
-            "Log contains conflicting PASS and non-fail results for: "
+            "Log contains conflicting result markers for: "
             + ", ".join(conflicting)
         )
 
-    completed = passed | set(nonfails)
+    completed = passed | set(nonfails) | set(failed)
     first_missing_index = None
 
     for index, test_id in enumerate(planned):
@@ -634,6 +659,8 @@ def classify_results(groups, started, passed, nonfails):
         for test_id in planned:
             if test_id in passed:
                 results[test_id] = "PASS"
+            elif test_id in failed:
+                results[test_id] = "FAIL"
             else:
                 results[test_id] = nonfails[test_id]
 
@@ -661,6 +688,8 @@ def classify_results(groups, started, passed, nonfails):
         if index < first_missing_index:
             if test_id in passed:
                 results[test_id] = "PASS"
+            elif test_id in failed:
+                results[test_id] = "FAIL"
             else:
                 results[test_id] = nonfails[test_id]
         elif index == first_missing_index:
@@ -709,6 +738,7 @@ def build_junit_report(
     results,
     failed_test,
     project_name=None,
+    explicit_failures=None,
 ):
     # FIXME: I should move this up to init so it catches right at the start
     try:
@@ -834,7 +864,10 @@ def build_junit_report(
                     "assertion",
                 )
 
-                if test_id in started:
+                if test_id in (explicit_failures or {}):
+                    failure.message = explicit_failures[test_id]
+                    failure.text = explicit_failures[test_id]
+                elif test_id in started:
                     failure.text = (
                         f"{test_id} started at line "
                         f"{started[test_id]['line']} of the test log, "
@@ -975,7 +1008,7 @@ def main():
 
         targets = load_makefile(args.makefile)
         groups = build_test_groups(targets)
-        started, passed, nonfails, headers = parse_logfile(args.logfile)
+        started, passed, failed, nonfails, headers = parse_logfile(args.logfile)
 
         if args.debug:
             print_makefile_debug(
@@ -984,6 +1017,7 @@ def main():
                 "Parsed MAKE test groups",
             )
             print_log_debug(headers, started, passed, nonfails)
+            print("Explicit failures:", failed)
 
         groups = select_active_groups(groups, headers)
 
@@ -1000,6 +1034,7 @@ def main():
             started,
             passed,
             nonfails,
+            failed,
         )
 
         build_junit_report(
@@ -1011,6 +1046,7 @@ def main():
             results,
             failed_test,
             project_name=args.project_name,
+            explicit_failures=failed,
         )
 
     except (
