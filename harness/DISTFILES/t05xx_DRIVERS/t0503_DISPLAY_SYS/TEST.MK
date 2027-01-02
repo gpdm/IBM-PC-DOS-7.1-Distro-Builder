@@ -1,0 +1,25 @@
+# Case: t0503 t0503_DISPLAY
+LOG_ROOT_DIR = $(BOOT_DRIVE)\LOGS
+TEST_ROOT_DIR = $(LOG_ROOT_DIR)\TEST
+ARTIFACTS_DIR = $(TEST_ROOT_DIR)\ARTIFACT
+TESTLOG = $(TEST_ROOT_DIR)\TEST.LOG
+
+all: test .SYMBOLIC
+test: prep t05xx t0503 .SYMBOLIC
+
+prep: .SYMBOLIC
+    @if not exist $(LOG_ROOT_DIR)\NUL mkdir $(LOG_ROOT_DIR)
+    @if not exist $(TEST_ROOT_DIR)\NUL mkdir $(TEST_ROOT_DIR)
+    @if not exist $(ARTIFACTS_DIR)\NUL mkdir $(ARTIFACTS_DIR)
+
+t05xx: .SYMBOLIC
+    @echo [t05xx] DRIVERS: Device driver functionality >> $(TESTLOG)
+
+t0503: .SYMBOLIC
+    @echo [t0503] DISPLAY.SYS prepare and select code page 850 >> $(TESTLOG)
+    C:\DOS\MEM.EXE /C > $(ARTIFACTS_DIR)\T0503.LOG
+    C:\DOS\MODE.COM CON CP PREPARE=((850) C:\DOS\EGA.CPI) >> $(ARTIFACTS_DIR)\T0503.LOG
+    C:\DOS\MODE.COM CON CP SELECT=850 >> $(ARTIFACTS_DIR)\T0503.LOG
+    C:\DOS\MODE.COM CON CP /STATUS >> $(ARTIFACTS_DIR)\T0503.LOG
+    FIND "Active code page for device" $(ARTIFACTS_DIR)\T0503.LOG | FIND "850" > NUL
+    @echo [t0503] PASSED >> $(TESTLOG)

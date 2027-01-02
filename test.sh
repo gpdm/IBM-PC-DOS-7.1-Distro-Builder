@@ -1068,20 +1068,6 @@ run_memory_test () {
   fi
 }
 
-# Function: run_setver_test
-# Reuse the FAT16 system HDD prepared by t0222.
-run_setver_test () {
-  local id="$1" scenario="$HARNESS_DIR/DISTFILES/t05xx_SETVER/t0501_SETVER"
-  local disk="$IMAGE_DIR/t0211_HD_SYS_TARGET.img" volume
-
-  volume="$(partition_volume "$disk")"
-  reset_guest_logs "$volume"
-  [ -s "$DOS_PAYLOAD_DIR/SETVER.EXE" ] || die 'missing SETVER test DOS file: SETVER.EXE'
-  copy_scenario_files "$scenario" "$volume" yes
-
-  run_guest "$id" "$volume" "$scenario"
-}
-
 # Function: run_windows_install
 # Reuse the FAT16 system HDD prepared by t0222 and install Windows 3.11.
 run_windows_install () {

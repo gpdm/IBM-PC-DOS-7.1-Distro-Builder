@@ -13,7 +13,7 @@ prep: .SYMBOLIC
     @if not exist $(ARTIFACTS_DIR)\NUL mkdir $(ARTIFACTS_DIR)
 
 t05xx: .SYMBOLIC
-    @echo [t05xx] SETVER: Patched version table device >> $(TESTLOG)
+    @echo [t05xx] DRIVERS: Device driver functionality >> $(TESTLOG)
 
 t0501: .SYMBOLIC
     @echo [t0501] SETVER resident and command line version table >> $(TESTLOG)
